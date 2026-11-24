@@ -118,6 +118,8 @@ install: all ## Install under PREFIX, honouring DESTDIR.
 	install -Dm644 udev/71-bluetooth-uhid.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/71-bluetooth-uhid.rules
 	install -Dm644 sysusers/bluetooth-daemon.conf $(DESTDIR)$(PREFIX)/lib/sysusers.d/bluetooth-daemon.conf
 	install -Dm644 modules-load/bluetooth-daemon.conf $(DESTDIR)$(PREFIX)/lib/modules-load.d/bluetooth-daemon.conf
+	install -Dm644 doc/bluetooth.1 $(DESTDIR)$(PREFIX)/share/man/man1/bluetooth.1
+	install -Dm644 doc/bluetooth-daemon.8 $(DESTDIR)$(PREFIX)/share/man/man8/bluetooth-daemon.8
 ifeq ($(DESTDIR),)
 	# Create the user, load uhid and apply the udev rule at once; a failure
 	# (no systemd, not root) only means these steps are left to the user.
@@ -137,6 +139,8 @@ uninstall: ## Remove the files installed under PREFIX.
 	rm -f $(DESTDIR)$(PREFIX)/lib/udev/rules.d/71-bluetooth-uhid.rules
 	rm -f $(DESTDIR)$(PREFIX)/lib/sysusers.d/bluetooth-daemon.conf
 	rm -f $(DESTDIR)$(PREFIX)/lib/modules-load.d/bluetooth-daemon.conf
+	rm -f $(DESTDIR)$(PREFIX)/share/man/man1/bluetooth.1
+	rm -f $(DESTDIR)$(PREFIX)/share/man/man8/bluetooth-daemon.8
 ifeq ($(DESTDIR),)
 	-udevadm control --reload
 	-systemctl daemon-reload
