@@ -12,6 +12,9 @@ bluetooth \- terminal Bluetooth manager
 .IR PATH ]
 .br
 .B bluetooth
+.BR \-\-dump\-config " | " \-\-check\-config
+.br
+.B bluetooth
 .B \-\-version
 .br
 .B bluetooth
@@ -73,12 +76,26 @@ or in the directory of
 .B BLUETOOTH_RUNTIME_DIR
 when it is set.
 .TP
+.B \-\-dump\-config
+Print the default configuration as TOML, to start a
+.I config.toml
+from, and exit.
+.TP
+.B \-\-check\-config
+Validate the configuration file, print which file was read (or
+.BR defaults )
+and exit.
+With an invalid file, print the reason on the standard error and exit with
+status 1.
+.TP
 .B \-\-version
 Print the version and exit.
 .TP
 .BR \-h ", " \-\-help
 Print the usage and exit.
 .SH "KEYS"
+These are the default keys; see
+.BR CONFIGURATION .
 .TP
 .BR Up / Down ", " k / j
 Select a device.
@@ -146,12 +163,130 @@ or its close button.
 .TP
 .B q
 Quit the interface; the daemon keeps the devices connected.
+.SH "CONFIGURATION"
+The file
+.I $XDG_CONFIG_HOME/bluetooth\-gpd/config.toml
+(or
+.IR ~/.config/bluetooth\-gpd/config.toml )
+changes the keys and the colours.
+Values that are not given keep their defaults.
+An invalid file stops the program with the reason on the standard error.
+.PP
+The table
+.B [keybindings]
+binds an action to a shortcut or to a list of up to four shortcuts, and an
+empty list disables the action, except
+.BR quit ,
+which needs one.
+The actions are
+.BR help ,
+.BR quit ,
+.BR scan ,
+.BR visible ,
+.BR pair ,
+.BR connect ,
+.BR tone ,
+.BR volume_up ,
+.BR volume_down ,
+.BR lead_up ,
+.BR lead_down ,
+.BR disconnect ,
+.BR autoconnect ,
+.BR forget ,
+.BR power ,
+.BR adapter ,
+.B filter
+and
+.BR cancel .
+A shortcut is a character, such as
+.BR q ,
+.B Ctrl+
+and a letter,
+.B F1
+to
+.BR F24 ,
+or one of
+.BR Backspace ,
+.BR Delete ,
+.BR Enter ,
+.BR Tab ,
+.BR Space ,
+.BR Esc ,
+.BR Left ,
+.BR Right ,
+.BR Up ,
+.BR Down ,
+.BR Home ,
+.BR End ,
+.B PageUp
+and
+.BR PageDown .
+Two actions cannot share a shortcut, and the keys that select a device
+(Up, Down, j, k, Page Up, Page Down, Home, End, Enter) cannot be bound.
+.PP
+The table
+.B [theme]
+sets
+.B foreground
+and
+.BR background ,
+and the palette entries
+.BR bar ,
+.BR dark ,
+.BR soft ,
+.BR inactive ,
+.BR text ,
+.BR green ,
+.BR red ,
+.BR yellow ,
+.BR info ,
+.BR green_bright ,
+.BR yellow_bright ,
+.BR red_bright ,
+.BR accent ,
+.B cyan
+and
+.BR black .
+A colour is an xterm\-256 index from 0 to 255 (\-1 or
+.B default
+is the colour of the terminal), a name
+.RB ( black ,
+.BR red ,
+.BR green ,
+.BR yellow ,
+.BR blue ,
+.BR magenta ,
+.BR cyan ,
+.B white
+or the same with the prefix
+.BR bright_ ),
+or
+.BR #RRGGBB .
+.PP
+.RS
+.nf
+[keybindings]
+scan = ["w", "Ctrl+S"]
+help = []
+
+[theme]
+background = "#101020"
+accent = 75
+.fi
+.RE
 .SH "ENVIRONMENT"
 .TP
 .B BLUETOOTH_RUNTIME_DIR
 Absolute path of the directory of the daemon sockets, in place of
 .IR /run/bluetooth .
+.TP
+.B XDG_CONFIG_HOME
+Base of the configuration directory, in place of
+.IR ~/.config .
 .SH "FILES"
+.TP
+.I $XDG_CONFIG_HOME/bluetooth\-gpd/config.toml
+The configuration of the keys and the colours.
 .TP
 .I /run/bluetooth/bluetooth.sock
 Control socket of the daemon.
@@ -163,7 +298,8 @@ Its users must belong to the group
 Success.
 .TP
 .B 1
-No interactive terminal, or the socket path is too long.
+No interactive terminal, the socket path is too long, or the configuration
+file is invalid.
 .TP
 .B 2
 Invalid command line; the usage is printed on the standard error.
