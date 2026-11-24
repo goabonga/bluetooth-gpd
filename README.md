@@ -27,6 +27,8 @@ user, a udev rule and a modules-load.d file for `/dev/uhid`) under `$(PREFIX)`
 creates the user of the daemon, loads the `uhid` module, applies the udev rule
 and reloads systemd (as root; a step that fails is skipped).
 `make uninstall` removes the files and reloads udev and systemd.
+The manual pages `bluetooth(1)` and `bluetooth-daemon(8)` describe the
+options, the keys, the files and the exit status.
 
 ## Usage
 

@@ -55,6 +55,11 @@ version bump and CHANGELOG computed by
 | `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `style` | none | maintenance |
 | `feat!` / `BREAKING CHANGE:` | major | incompatible change |
 
+A user-visible change is delivered in separate commits, in this order:
+the implementation (`feat` or `fix`), its tests (`test`), the README
+(`docs`) and the manual pages in `doc/` (`docs(man)`, updating the date of
+the `.TH` line). Every new shortcut also goes in the manual page.
+
 Only commits that touch the tracked paths (`src/**`, `include/**`,
 `Makefile`) trigger a release. Do not append `Co-Authored-By` trailers.
 Commits must be signed: add the `resign` label to a pull request to have
