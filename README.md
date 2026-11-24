@@ -8,7 +8,8 @@ Terminal Bluetooth manager for Linux, built on ctui.
 
 ## Build
 
-Requires a C11 compiler, GNU make, pkg-config, ncursesw, libsbc (`sbc`), alsa-lib and the
+Requires a C11 and a C++11 compiler, GNU make, pkg-config, ncursesw, libsbc (`sbc`),
+alsa-lib, json-c, toml11 and the
 [ctui](https://github.com/goabonga/ctui) library, found through `ctui.pc`
 when installed, else in `../ctui`. `CTUI_DIR=path` always uses that checkout
 instead, even when ctui is installed, to develop against a local ctui; it is
@@ -61,6 +62,7 @@ bluetooth
 ```bash
 bluetooth-daemon [--adapter hci0] [--state-dir DIR] [--socket PATH] [--lead MS] [--trace FILE]
 bluetooth [--demo] [--ascii] [--socket PATH]
+bluetooth --dump-config | --check-config
 ```
 
 `bluetooth --demo` runs without the daemon on three fake devices. `--ascii`
@@ -128,6 +130,45 @@ risk of dropouts when the machine is busy. `[` and `]` change it while the
 daemon runs, and a stream being played follows at once; the interface shows
 it next to the audio devices. The lead is the same for every audio device
 and is not kept across restarts of the daemon.
+
+## Configuration
+
+The keys of the interface can be changed in
+`$XDG_CONFIG_HOME/bluetooth-gpd/config.toml`
+(`~/.config/bluetooth-gpd/config.toml` when `XDG_CONFIG_HOME` is not set).
+Values that are not given keep their defaults. `bluetooth --dump-config` prints the default file, to start from,
+and `bluetooth --check-config` validates the file and tells which one it read.
+An invalid file stops the program with the reason.
+
+```toml
+[keybindings]
+quit = ["q"]
+scan = ["w", "Ctrl+S"]
+help = []                # no shortcut
+
+[theme]
+background = "#101020"
+accent = 75
+```
+
+`[keybindings]` binds each action to a shortcut or to a list of up to four.
+The actions are `help`, `quit`, `scan`, `visible`, `pair`, `connect`, `tone`,
+`volume_up`, `volume_down`, `lead_up`, `lead_down`, `disconnect`,
+`autoconnect`, `forget`, `power`, `adapter`, `filter` and `cancel`; an empty list disables an action, except `quit`, which
+needs one. A shortcut is a character (`q`), `Ctrl+` and a letter, `F1` to
+`F24`, or one of `Backspace`, `Delete`, `Enter`, `Tab`, `Space`, `Esc`, `Left`,
+`Right`, `Up`, `Down`, `Home`, `End`, `PageUp` and `PageDown`. Two actions
+cannot share a shortcut, and the keys that select a device (`Up`, `Down`,
+`j`, `k`, `PageUp`, `PageDown`, `Home`, `End`, `Enter`) cannot be bound. The
+shortcuts dialog lists the keys that are bound.
+
+`[theme]` sets the colours: `foreground` and `background`, then the palette
+entries `bar`, `dark`, `soft`, `inactive`, `text`, `green`, `red`, `yellow`,
+`info`, `green_bright`, `yellow_bright`, `red_bright`, `accent`, `cyan` and
+`black`. A colour is an xterm-256 index from 0 to 255 (-1 or `"default"` is
+the colour of the terminal), one of the names `black`, `red`, `green`,
+`yellow`, `blue`, `magenta`, `cyan`, `white` and their `bright_` variants, or
+`"#RRGGBB"`.
 
 ## Playing audio
 

@@ -11,8 +11,10 @@ its terms.
 
 ## Development setup
 
-You need a C11 compiler (gcc or clang), `make`, `pkg-config`, ncursesw,
-[libsbc](https://github.com/bluez/sbc) (`sbc`), alsa-lib,
+You need a C11 and a C++11 compiler (gcc and g++, or clang and clang++),
+`make`, `pkg-config`, ncursesw,
+[libsbc](https://github.com/bluez/sbc) (`sbc`), alsa-lib, json-c,
+[toml11](https://github.com/ToruNiina/toml11),
 [ctui](https://github.com/goabonga/ctui) (installed, or checked out next to
 this repository in `../ctui`; `make CTUI_DIR=path` always uses that checkout),
 `clang-format` and `clang-tidy`.
