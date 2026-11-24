@@ -1,0 +1,166 @@
+.\" -*- coding: utf-8 -*-
+.\" SPDX-License-Identifier: MIT
+.\" Copyright (c) 2026 Chris <goabonga@pm.me>
+.TH BLUETOOTH 1 "2026-12-31" "bluetooth-gpd" "User Commands"
+.SH "NAME"
+bluetooth \- terminal Bluetooth manager
+.SH "SYNOPSIS"
+.B bluetooth
+.RB [ \-\-demo ]
+.RB [ \-\-ascii ]
+.RB [ \-\-socket
+.IR PATH ]
+.br
+.B bluetooth
+.B \-\-version
+.br
+.B bluetooth
+.B \-\-help
+.SH "DESCRIPTION"
+.B bluetooth
+is the terminal interface of
+.BR bluetooth\-daemon (8).
+It shows the Bluetooth devices around the adapter and the state the daemon
+sends, and turns keys into commands for it: scan, pair, connect, disconnect,
+forget, power the adapter, and set the volume and the playback lead of audio
+devices.
+It needs no privilege.
+It waits for the daemon and connects as soon as the daemon runs.
+Quitting the interface leaves the devices connected, because the daemon keeps
+them.
+.PP
+Pairing prompts (confirmation code, PIN of 1 to 16 characters, passkey of up
+to 6 digits) open a dialog.
+A device that starts the pairing itself, after the adapter was made visible,
+is asked the same way.
+.PP
+The device table has the columns name, address, type, flags and signal
+strength.
+The type is
+.B BR
+(Classic),
+.B LE\-P
+(public LE) or
+.B LE\-R
+(random LE).
+The flags are
+.B P
+(paired),
+.B C
+(connected),
+.B S
+(pairing key saved) and
+.B A
+(connected automatically by the daemon).
+.PP
+The terminal must be at least 60 columns by 12 lines.
+.SH "OPTIONS"
+.TP
+.B \-\-demo
+Run without the daemon on three fake devices.
+The operations act on the table only.
+.TP
+.B \-\-ascii
+Use plain ASCII instead of the powerline glyphs and icons.
+.TP
+.BI \-\-socket " PATH"
+Control socket of the daemon.
+The default is
+.I bluetooth.sock
+in
+.IR /run/bluetooth ,
+or in the directory of
+.B BLUETOOTH_RUNTIME_DIR
+when it is set.
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Print the usage and exit.
+.SH "KEYS"
+.TP
+.BR Up / Down ", " k / j
+Select a device.
+.TP
+.B s
+Start or stop scanning (Classic and LE).
+.TP
+.B v
+Make the adapter visible for two minutes, or hide it, so that other devices
+can pair.
+.TP
+.B p
+Pair the selected device.
+.TP
+.B c
+Connect a paired device.
+A BLE device is served as an input device (HID over GATT), a Classic one opens
+its audio stream (A2DP).
+.TP
+.B t
+Play a three second test tone on the selected Classic audio device.
+.TP
+.BR + / \-
+Raise or lower by 5 % the volume of the selected audio device, else of the
+first one.
+.TP
+.BR [ / ]
+Shorten or lengthen by 10 ms the playback lead of the audio (see
+.BR bluetooth\-daemon (8)).
+.TP
+.B d
+Disconnect the selected device.
+It stays disconnected until it is connected again or the daemon restarts.
+.TP
+.B r
+Turn the automatic connection of the selected paired BLE input device off, or
+on again.
+The choice is saved by the daemon.
+.TP
+.B x
+Forget the device and its pairing, after confirmation.
+.TP
+.B o
+Turn the adapter on or off.
+.TP
+.B a
+Switch to the next adapter.
+.TP
+.B Tab
+Show all devices or the paired ones.
+.TP
+.B Esc
+Cancel the pairing in progress.
+.TP
+.B q
+Quit the interface; the daemon keeps the devices connected.
+.SH "ENVIRONMENT"
+.TP
+.B BLUETOOTH_RUNTIME_DIR
+Absolute path of the directory of the daemon sockets, in place of
+.IR /run/bluetooth .
+.SH "FILES"
+.TP
+.I /run/bluetooth/bluetooth.sock
+Control socket of the daemon.
+Its users must belong to the group
+.BR bluetooth .
+.SH "EXIT STATUS"
+.TP
+.B 0
+Success.
+.TP
+.B 1
+No interactive terminal, or the socket path is too long.
+.TP
+.B 2
+Invalid command line; the usage is printed on the standard error.
+.SH "SEE ALSO"
+.BR bluetooth\-daemon (8)
+.SH "BUGS"
+Report bugs at
+.UR https://github.com/goabonga/bluetooth-gpd/issues
+.UE .
+.SH "AUTHOR"
+Chris <goabonga@pm.me>
