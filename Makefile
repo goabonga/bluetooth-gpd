@@ -60,8 +60,8 @@ $(LIB): $(LIB_OBJ)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(BUILD)/bluetooth: $(BUILD)/main.o $(BUILD)/ui.o $(LIB) $(CTUI_DEP)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/ui.o $(LIB) $(CTUI_LIBS)
+$(BUILD)/bluetooth: $(BUILD)/main.o $(BUILD)/ui.o $(BUILD)/help.o $(LIB) $(CTUI_DEP)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/ui.o $(BUILD)/help.o $(LIB) $(CTUI_LIBS)
 
 $(BUILD)/bluetooth-daemon: $(BUILD)/daemon_main.o $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(BUILD)/daemon_main.o $(LIB) -lutil $(SBC_LIBS)
@@ -96,9 +96,9 @@ $(BUILD)/test_alsa: tests/test_alsa.c $(CORE_C) $(HEADERS) $(BUILD)/$(PLUGIN) | 
 		$(LDFLAGS) -o $@ $< $(CORE_C) $(ALSA_LIBS) -lutil $(SBC_LIBS)
 
 # The interface test links the interface and ctui, and draws on /dev/null.
-$(BUILD)/test_ui_client: tests/test_ui_client.c src/ui.c $(CORE_C) $(HEADERS) $(CTUI_DEP) | $(BUILD)
+$(BUILD)/test_ui_client: tests/test_ui_client.c src/ui.c src/help.c $(CORE_C) $(HEADERS) $(CTUI_DEP) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
-		$(LDFLAGS) -o $@ $< src/ui.c $(CORE_C) $(CTUI_LIBS) -lutil $(SBC_LIBS)
+		$(LDFLAGS) -o $@ $< src/ui.c src/help.c $(CORE_C) $(CTUI_LIBS) -lutil $(SBC_LIBS)
 
 format: ## Format the sources with clang-format.
 	clang-format -i $(SOURCES)
