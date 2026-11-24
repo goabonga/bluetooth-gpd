@@ -116,14 +116,14 @@ $(BUILD)/test_config: tests/test_config.c src/config.c $(BUILD)/toml_bridge.o $(
 		$(LDFLAGS) -o $@ $< src/config.c $(BUILD)/toml_bridge.o $(CTUI_LIBS) $(JSON_LIBS) $(CXXLIBS)
 
 # The shortcuts dialog test links the dialog and ctui.
-$(BUILD)/test_help: tests/test_help.c src/help.c $(HEADERS) $(CTUI_DEP) | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
-		$(LDFLAGS) -o $@ $< src/help.c $(CTUI_LIBS)
+$(BUILD)/test_help: tests/test_help.c src/help.c src/config.c $(BUILD)/toml_bridge.o $(HEADERS) $(CTUI_DEP) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) $(JSON_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
+		$(LDFLAGS) -o $@ $< src/help.c src/config.c $(BUILD)/toml_bridge.o $(CTUI_LIBS) $(JSON_LIBS) $(CXXLIBS)
 
 # The interface test links the interface and ctui, and draws on /dev/null.
-$(BUILD)/test_ui_client: tests/test_ui_client.c src/ui.c src/help.c $(CORE_C) $(HEADERS) $(CTUI_DEP) | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
-		$(LDFLAGS) -o $@ $< src/ui.c src/help.c $(CORE_C) $(CTUI_LIBS) -lutil $(SBC_LIBS)
+$(BUILD)/test_ui_client: tests/test_ui_client.c src/ui.c src/help.c src/config.c $(BUILD)/toml_bridge.o $(CORE_C) $(HEADERS) $(CTUI_DEP) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) $(JSON_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
+		$(LDFLAGS) -o $@ $< src/ui.c src/help.c src/config.c $(BUILD)/toml_bridge.o $(CORE_C) $(CTUI_LIBS) $(JSON_LIBS) $(CXXLIBS) -lutil $(SBC_LIBS)
 
 format: ## Format the sources with clang-format.
 	clang-format -i $(SOURCES)

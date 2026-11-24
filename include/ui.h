@@ -16,6 +16,7 @@
 #include <ctui/dialog.h>
 #include <ctui/table.h>
 
+#include "config.h"
 #include "help.h"
 #include "ipc.h"
 #include "mgmt.h"
@@ -41,7 +42,8 @@ struct bgpd_ui {
 	uint16_t shown_prompt; /* prompt_kind the dialog below was made for */
 	ctui_confirm confirm;
 	ctui_prompt entry;
-	struct bgpd_help help; /* the shortcuts dialog, F1 */
+	struct bgpd_help help;	   /* the shortcuts dialog, F1 */
+	struct bgpd_config config; /* the shortcuts and the theme */
 };
 
 /* Fills the device table with three fake devices and marks m as ready. */

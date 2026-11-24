@@ -131,6 +131,7 @@ void bgpd_ui_init(struct bgpd_ui *ui, struct bgpd_mgmt *m, bool demo)
 	memset(ui, 0, sizeof(*ui));
 	ui->mgmt = m;
 	ui->demo = demo;
+	bgpd_config_default(&ui->config);
 	ctui_table_init(&ui->table, columns, COLS_, 0, cell, ui);
 }
 
@@ -240,12 +241,14 @@ void bgpd_ui_draw(struct bgpd_ui *ui)
 	int body = ctui_attr(CTUI_PAIR_BODY, false);
 	char line[BGPD_STATUS_SIZE];
 
+	ctui_style_begin(&ui->config.style);
 	erase();
 	if (LINES < BGPD_UI_MIN_LINES || COLS < BGPD_UI_MIN_COLUMNS) {
 		ctui_put(0, 0, COLS,
 			 "Terminal too small: minimum 60 x 12. "
 			 "q quits.",
 			 body);
+		ctui_style_end();
 		refresh();
 		return;
 	}
@@ -290,6 +293,7 @@ void bgpd_ui_draw(struct bgpd_ui *ui)
 	ctui_put(LINES - 3, 1, COLS - 2, m->status, body);
 	draw_dialog(ui);
 	bgpd_help_draw(&ui->help);
+	ctui_style_end();
 	refresh();
 }
 
@@ -477,6 +481,7 @@ bool bgpd_ui_key(struct bgpd_ui *ui, int key)
 {
 	struct bgpd_mgmt *m = ui->mgmt;
 	struct bgpd_device *d;
+	bgpd_action action;
 
 	sync_dialog(ui);
 	if (ui->help.open) {
@@ -485,59 +490,65 @@ bool bgpd_ui_key(struct bgpd_ui *ui, int key)
 	}
 	if (dialog_key(ui, key))
 		return true;
-	if (key == KEY_F(1) || key == '?') {
+	action = bgpd_config_action(&ui->config, key);
+	if (action == BGPD_ACT_HELP) {
 		bgpd_help_open(&ui->help);
 		return true;
 	}
-	if (key == 'q')
+	if (action == BGPD_ACT_QUIT)
 		return false;
-	if (key == '\t') {
+	if (action == BGPD_ACT_FILTER) {
 		ui->paired_only = !ui->paired_only;
 		ui->table.selected = ui->table.first = 0;
 		return true;
 	}
-	if (key == 27 && m->pairing) {
+	if (action == BGPD_ACT_CANCEL && m->pairing) {
 		if (ui->client != NULL)
 			send_command(ui, BGPD_IPC_CANCEL, NULL);
 		return true;
 	}
-	if (key == 'a') {
+	if (action == BGPD_ACT_ADAPTER) {
 		if (ui->client != NULL)
 			send_command(ui, BGPD_IPC_ADAPTER, NULL);
 		else
 			say(m, "DEMO: a single adapter");
 		return true;
 	}
-	if (key == 'o' && m->ready)
+	if (action == BGPD_ACT_POWER && m->ready)
 		toggle_power(ui);
-	else if (key == 's' && m->ready)
+	else if (action == BGPD_ACT_SCAN && m->ready)
 		scan(ui);
-	else if (key == 'v' && m->ready)
+	else if (action == BGPD_ACT_VISIBLE && m->ready)
 		visible(ui);
-	else if ((key == '+' || key == '=' || key == '-') && ui->client != NULL)
-		change_volume(ui, key == '-' ? -VOLUME_STEP : VOLUME_STEP);
-	else if ((key == '[' || key == ']') && ui->client != NULL)
-		change_lead(ui, key == '[' ? -LEAD_STEP : LEAD_STEP);
+	else if ((action == BGPD_ACT_VOLUME_UP ||
+		  action == BGPD_ACT_VOLUME_DOWN) &&
+		 ui->client != NULL)
+		change_volume(ui, action == BGPD_ACT_VOLUME_DOWN ? -VOLUME_STEP
+								 : VOLUME_STEP);
+	else if ((action == BGPD_ACT_LEAD_UP || action == BGPD_ACT_LEAD_DOWN) &&
+		 ui->client != NULL)
+		change_lead(ui, action == BGPD_ACT_LEAD_DOWN ? -LEAD_STEP
+							     : LEAD_STEP);
 	if (!m->ready || ui->visible == 0)
 		return true;
 	ctui_table_key(&ui->table, key, LINES - 8);
 	d = selected_device(ui);
 	if (d == NULL)
 		return true;
-	if (key == 'p')
+	if (action == BGPD_ACT_PAIR)
 		pair(ui, d);
-	else if (key == 'c')
+	else if (action == BGPD_ACT_CONNECT)
 		connect_device(ui, d);
-	else if (key == 't') {
+	else if (action == BGPD_ACT_TONE) {
 		if (ui->client != NULL)
 			send_command(ui, BGPD_IPC_TONE, d);
 		else
 			say(m, "DEMO: no audio");
-	} else if (key == 'd')
+	} else if (action == BGPD_ACT_DISCONNECT)
 		disconnect(ui, d);
-	else if (key == 'r')
+	else if (action == BGPD_ACT_AUTOCONNECT)
 		toggle_automatic(ui, d);
-	else if (key == 'x') {
+	else if (action == BGPD_ACT_FORGET) {
 		memcpy(ui->forget_addr, d->addr, BGPD_ADDR_SIZE);
 		snprintf(ui->forget_label, sizeof(ui->forget_label),
 			 "Forget %.180s and remove its pairing?", d->name);

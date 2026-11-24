@@ -72,7 +72,8 @@ int main(int argc, char **argv)
 	struct bgpd_mgmt *m = calloc(1, sizeof(*m));
 	struct bgpd_ui *ui = calloc(1, sizeof(*ui));
 	struct bgpd_ipc_client *client = calloc(1, sizeof(*client));
-	char socket_path[108];
+	struct bgpd_config config;
+	char socket_path[108], error[512];
 	const char *sock = NULL;
 	bool demo = false;
 	int status = 0;
@@ -116,6 +117,11 @@ int main(int argc, char **argv)
 		status = 1;
 		goto done;
 	}
+	if (!bgpd_config_load(&config, error, sizeof(error))) {
+		fprintf(stderr, "bluetooth: %s\n", error);
+		status = 1;
+		goto done;
+	}
 	if (demo) {
 		bgpd_ui_demo(m);
 	} else {
@@ -143,11 +149,14 @@ int main(int argc, char **argv)
 	mouseinterval(0);
 	mousemask(ALL_MOUSE_EVENTS, NULL);
 	curs_set(0);
-	ctui_theme_init();
+	bgpd_config_apply(&config);
 	bgpd_ui_init(ui, m, demo);
+	ui->config = config;
+	bgpd_help_bind(&ui->config);
 	if (!demo)
 		bgpd_ui_attach(ui, client);
 	run(ui);
+	bgpd_help_bind(NULL);
 	endwin();
 done:
 	if (client != NULL)
