@@ -37,7 +37,15 @@ static void run(struct bgpd_ui *ui)
 		bgpd_ui_poll(ui);
 		bgpd_ui_draw(ui);
 		key = getch();
-		if (key != ERR && key != KEY_RESIZE && !bgpd_ui_key(ui, key))
+		if (key == KEY_MOUSE) {
+			MEVENT event;
+
+			/* One KEY_MOUSE can stand for several queued events. */
+			while (getmouse(&event) == OK)
+				bgpd_ui_mouse(ui, event.y, event.x,
+					      event.bstate);
+		} else if (key != ERR && key != KEY_RESIZE &&
+			   !bgpd_ui_key(ui, key))
 			break;
 	}
 }
@@ -109,6 +117,8 @@ int main(int argc, char **argv)
 	cbreak();
 	noecho();
 	keypad(stdscr, TRUE);
+	mouseinterval(0);
+	mousemask(ALL_MOUSE_EVENTS, NULL);
 	curs_set(0);
 	ctui_theme_init();
 	bgpd_ui_init(ui, m, demo);

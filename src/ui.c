@@ -22,8 +22,8 @@ static const ctui_table_column columns[COLS_] = {
 };
 
 static const char *const hints =
-    "s scan  v visible  p pair  c connect  t tone  +/- volume  [/] lead  "
-    "d disconnect  r auto  "
+    "F1 help  s scan  v visible  p pair  c connect  t tone  +/- volume  "
+    "[/] lead  d disconnect  r auto  "
     "x forget  o power  a adapter  Tab filter  Esc cancel  q quit";
 
 static void say(struct bgpd_mgmt *m, const char *text)
@@ -297,6 +297,7 @@ void bgpd_ui_draw(struct bgpd_ui *ui)
 	ctui_put(LINES - 2, 1, COLS - 2, hints,
 		 ctui_attr(CTUI_PAIR_MUTED, false));
 	draw_dialog(ui);
+	bgpd_help_draw(&ui->help);
 	refresh();
 }
 
@@ -475,14 +476,27 @@ static bool dialog_key(struct bgpd_ui *ui, int key)
 	return true;
 }
 
+void bgpd_ui_mouse(struct bgpd_ui *ui, int y, int x, mmask_t bstate)
+{
+	bgpd_help_mouse(&ui->help, y, x, bstate, LINES, COLS);
+}
+
 bool bgpd_ui_key(struct bgpd_ui *ui, int key)
 {
 	struct bgpd_mgmt *m = ui->mgmt;
 	struct bgpd_device *d;
 
 	sync_dialog(ui);
+	if (ui->help.open) {
+		bgpd_help_key(&ui->help, key, LINES, COLS);
+		return true;
+	}
 	if (dialog_key(ui, key))
 		return true;
+	if (key == KEY_F(1) || key == '?') {
+		bgpd_help_open(&ui->help);
+		return true;
+	}
 	if (key == 'q')
 		return false;
 	if (key == '\t') {

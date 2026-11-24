@@ -16,6 +16,7 @@
 #include <ctui/dialog.h>
 #include <ctui/table.h>
 
+#include "help.h"
 #include "ipc.h"
 #include "mgmt.h"
 
@@ -40,6 +41,7 @@ struct bgpd_ui {
 	uint16_t shown_prompt; /* prompt_kind the dialog below was made for */
 	ctui_confirm confirm;
 	ctui_prompt entry;
+	struct bgpd_help help; /* the shortcuts dialog, F1 */
 };
 
 /* Fills the device table with three fake devices and marks m as ready. */
@@ -62,5 +64,8 @@ void bgpd_ui_draw(struct bgpd_ui *ui);
 
 /* Handles a key; false when the user quits. */
 bool bgpd_ui_key(struct bgpd_ui *ui, int key);
+
+/* Handles a mouse event at screen cell (y, x), as getmouse() reports it. */
+void bgpd_ui_mouse(struct bgpd_ui *ui, int y, int x, mmask_t bstate);
 
 #endif /* BGPD_UI_H */
