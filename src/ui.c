@@ -180,11 +180,14 @@ static void draw_bars(struct bgpd_ui *ui)
 	const struct bgpd_mgmt *m = ui->mgmt;
 	static const ctui_tab tabs[] = {{.label = "All", .enabled = true},
 					{.label = "Paired", .enabled = true}};
-	ctui_tabbar bar = {.brand = "BLUETOOTH GPD",
+	/* the Bluetooth icon (Nerd Font) in UTF-8 locales, a tag otherwise */
+	const char *brand = ctui_theme_unicode() ? "\357\212\223" : "[bt]";
+	ctui_tabbar bar = {.brand = brand,
 			   .tabs = tabs,
 			   .count = 2,
 			   .current = ui->paired_only ? 1 : 0};
-	char adapter[32], count[32];
+	char adapter[32], count[32], block[16];
+	int x;
 	const char *state;
 	ctui_tone tone = state_tone(m, &state);
 	ctui_segment left[] = {{state, tone, true},
@@ -194,6 +197,14 @@ static void draw_bars(struct bgpd_ui *ui)
 	snprintf(adapter, sizeof(adapter), " hci%u ", m->index);
 	snprintf(count, sizeof(count), " %zu devices ", ui->visible);
 	ctui_tabbar_draw(0, &bar);
+	/* the brand on a green block */
+	snprintf(block, sizeof(block), " %s ", brand);
+	x = ctui_put(0, 0, COLS, block, ctui_attr_segment(CTUI_TONE_OK, true));
+	/* the arrow that opens the first tab, when it is the current one,
+	 * leaves the green block */
+	if (!ui->paired_only)
+		ctui_put(0, x, COLS - x, ctui_theme_glyphs()->hard_right,
+			 ctui_attr_divider(CTUI_TONE_OK, CTUI_TONE_IDLE));
 	ctui_statusbar_draw(LINES - 1, left, 2, right, 1);
 }
 
