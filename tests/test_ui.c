@@ -124,6 +124,52 @@ static void test_options(const char *program)
 	CHECK(finish() == 2);
 }
 
+/* --dump-config writes the defaults, --check-config reads the file. */
+static void test_config_options(const char *program)
+{
+	char home[] = "/tmp/bgpd-ui-config-XXXXXX", folder[128], path[192];
+	char *dump[] = {"--dump-config", NULL};
+	char *check[] = {"--check-config", NULL};
+	FILE *f;
+
+	start(program, dump);
+	CHECK(seen("[keybindings]"));
+	CHECK(seen("quit = [\"q\"]"));
+	CHECK(seen("[theme]"));
+	CHECK(finish() == 0);
+	if (mkdtemp(home) == NULL) {
+		CHECK(!"temporary directory");
+		return;
+	}
+	snprintf(folder, sizeof(folder), "%s/bluetooth-gpd", home);
+	snprintf(path, sizeof(path), "%s/config.toml", folder);
+	mkdir(folder, 0700);
+	setenv("XDG_CONFIG_HOME", home, 1);
+	start(program, check);
+	CHECK(seen("Configuration valid: defaults"));
+	CHECK(finish() == 0);
+	f = fopen(path, "w");
+	if (f != NULL) {
+		fputs("[keybindings]\nquit = \"z\"\n", f);
+		fclose(f);
+	}
+	start(program, check);
+	CHECK(seen("Configuration valid: /tmp/bgpd-ui-config-"));
+	CHECK(finish() == 0);
+	f = fopen(path, "w");
+	if (f != NULL) {
+		fputs("[colours]\n", f);
+		fclose(f);
+	}
+	start(program, check);
+	CHECK(seen("colours: unknown configuration table"));
+	CHECK(finish() == 1);
+	unlink(path);
+	rmdir(folder);
+	rmdir(home);
+	unsetenv("XDG_CONFIG_HOME");
+}
+
 static void test_demo(const char *program)
 {
 	char *args[] = {"--demo", "--ascii"};
@@ -297,6 +343,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	test_options(argv[1]);
+	test_config_options(argv[1]);
 	test_demo(argv[1]);
 	test_help(argv[1]);
 	test_client(argv[1]);
