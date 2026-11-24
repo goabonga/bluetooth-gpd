@@ -124,50 +124,78 @@ static void test_options(const char *program)
 	CHECK(finish() == 2);
 }
 
+/* The configuration of the tests: an empty home, so that the real one of
+ * the user never changes the keys. */
+static char config_home[] = "/tmp/bgpd-ui-config-XXXXXX";
+static char config_folder[128], config_file[192];
+
+/* Writes the config.toml of the test home; NULL removes it. */
+static void configure(const char *text)
+{
+	FILE *f;
+
+	if (text == NULL) {
+		unlink(config_file);
+		return;
+	}
+	f = fopen(config_file, "w");
+	CHECK(f != NULL);
+	if (f != NULL) {
+		fputs(text, f);
+		fclose(f);
+	}
+}
+
 /* --dump-config writes the defaults, --check-config reads the file. */
 static void test_config_options(const char *program)
 {
-	char home[] = "/tmp/bgpd-ui-config-XXXXXX", folder[128], path[192];
 	char *dump[] = {"--dump-config", NULL};
 	char *check[] = {"--check-config", NULL};
-	FILE *f;
 
 	start(program, dump);
 	CHECK(seen("[keybindings]"));
 	CHECK(seen("quit = [\"q\"]"));
 	CHECK(seen("[theme]"));
 	CHECK(finish() == 0);
-	if (mkdtemp(home) == NULL) {
-		CHECK(!"temporary directory");
-		return;
-	}
-	snprintf(folder, sizeof(folder), "%s/bluetooth-gpd", home);
-	snprintf(path, sizeof(path), "%s/config.toml", folder);
-	mkdir(folder, 0700);
-	setenv("XDG_CONFIG_HOME", home, 1);
 	start(program, check);
 	CHECK(seen("Configuration valid: defaults"));
 	CHECK(finish() == 0);
-	f = fopen(path, "w");
-	if (f != NULL) {
-		fputs("[keybindings]\nquit = \"z\"\n", f);
-		fclose(f);
-	}
+	configure("[keybindings]\nquit = \"z\"\n");
 	start(program, check);
 	CHECK(seen("Configuration valid: /tmp/bgpd-ui-config-"));
 	CHECK(finish() == 0);
-	f = fopen(path, "w");
-	if (f != NULL) {
-		fputs("[colours]\n", f);
-		fclose(f);
-	}
+	configure("[colours]\n");
 	start(program, check);
 	CHECK(seen("colours: unknown configuration table"));
 	CHECK(finish() == 1);
-	unlink(path);
-	rmdir(folder);
-	rmdir(home);
-	unsetenv("XDG_CONFIG_HOME");
+	configure(NULL);
+}
+
+/* The configuration remaps the keys, the dialog lists them, and an invalid
+ * file stops the program before the interface opens. */
+static void test_configured_keys(const char *program)
+{
+	char *args[] = {"--demo", "--ascii"};
+
+	configure("[keybindings]\nquit = \"z\"\nhelp = \"h\"\n"
+		  "scan = \"w\"\n[theme]\nbackground = 17\n");
+	start(program, args);
+	CHECK(seen("Audio headset"));
+	type("h");
+	CHECK(seen("Keyboard shortcuts"));
+	type("\033");
+	type("s"); /* no longer bound: no scan */
+	CHECK(strstr(screen, "active") == NULL);
+	type("q"); /* nor quit */
+	type("w");
+	CHECK(seen("active"));
+	type("z");
+	CHECK(finish() == 0);
+	configure("[colours]\n");
+	start(program, args);
+	CHECK(seen("colours: unknown configuration table"));
+	CHECK(finish() == 1);
+	configure(NULL);
 }
 
 static void test_demo(const char *program)
@@ -341,11 +369,22 @@ int main(int argc, char **argv)
 		fputs("usage: test_ui PROGRAM\n", stderr);
 		return 2;
 	}
+	if (mkdtemp(config_home) == NULL)
+		return 1;
+	snprintf(config_folder, sizeof(config_folder), "%s/bluetooth-gpd",
+		 config_home);
+	snprintf(config_file, sizeof(config_file), "%s/config.toml",
+		 config_folder);
+	mkdir(config_folder, 0700);
+	setenv("XDG_CONFIG_HOME", config_home, 1);
 	test_options(argv[1]);
 	test_config_options(argv[1]);
+	test_configured_keys(argv[1]);
 	test_demo(argv[1]);
 	test_help(argv[1]);
 	test_client(argv[1]);
+	rmdir(config_folder);
+	rmdir(config_home);
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;
