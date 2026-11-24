@@ -110,6 +110,11 @@ $(BUILD)/test_alsa: tests/test_alsa.c $(CORE_C) $(HEADERS) $(BUILD)/$(PLUGIN) | 
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(ALSA_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
 		$(LDFLAGS) -o $@ $< $(CORE_C) $(ALSA_LIBS) -lutil $(SBC_LIBS)
 
+# The configuration test links the parser and its toml11 bridge.
+$(BUILD)/test_config: tests/test_config.c src/config.c $(BUILD)/toml_bridge.o $(HEADERS) $(CTUI_DEP) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) $(JSON_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
+		$(LDFLAGS) -o $@ $< src/config.c $(BUILD)/toml_bridge.o $(CTUI_LIBS) $(JSON_LIBS) $(CXXLIBS)
+
 # The shortcuts dialog test links the dialog and ctui.
 $(BUILD)/test_help: tests/test_help.c src/help.c $(HEADERS) $(CTUI_DEP) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
