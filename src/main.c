@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Chris <goabonga@pm.me> */
 
 #include "bgpd.h"
+#include "config.h"
 #include "ipc.h"
 #include "mgmt.h"
 #include "ui.h"
@@ -17,6 +18,7 @@
 
 #define USAGE                                                                  \
 	"Usage: bluetooth [--demo] [--ascii] [--socket PATH]\n"                \
+	"       bluetooth --dump-config | --check-config\n"                    \
 	"Manages Bluetooth devices through bluetooth-daemon, which must "      \
 	"run.\n"
 
@@ -26,6 +28,21 @@ static void interrupted(int sig)
 {
 	(void)sig;
 	quitting = 1;
+}
+
+/* Validates the configuration file; the status of the program. */
+static int check_config(void)
+{
+	struct bgpd_config config;
+	char error[512];
+
+	if (!bgpd_config_load(&config, error, sizeof(error))) {
+		fprintf(stderr, "bluetooth: %s\n", error);
+		return 1;
+	}
+	printf("Configuration valid: %s\n",
+	       config.path[0] != '\0' ? config.path : "defaults");
+	return 0;
 }
 
 static void run(struct bgpd_ui *ui)
@@ -73,6 +90,12 @@ int main(int argc, char **argv)
 		} else if (strcmp(argv[i], "--help") == 0 ||
 			   strcmp(argv[i], "-h") == 0) {
 			fputs(USAGE, stdout);
+			goto done;
+		} else if (strcmp(argv[i], "--dump-config") == 0) {
+			bgpd_config_dump(stdout);
+			goto done;
+		} else if (strcmp(argv[i], "--check-config") == 0) {
+			status = check_config();
 			goto done;
 		} else if (strcmp(argv[i], "--demo") == 0) {
 			demo = true;
