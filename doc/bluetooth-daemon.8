@@ -1,0 +1,280 @@
+.\" -*- coding: utf-8 -*-
+.\" SPDX-License-Identifier: MIT
+.\" Copyright (c) 2026 Chris <goabonga@pm.me>
+.TH BLUETOOTH\-DAEMON 8 "2026-12-31" "bluetooth-gpd" "System Administration"
+.SH "NAME"
+bluetooth\-daemon \- keeps the Bluetooth devices connected and streams audio
+.SH "SYNOPSIS"
+.B bluetooth\-daemon
+.RB [ \-\-adapter
+.IR hciN ]
+.RB [ \-\-state\-dir
+.IR DIR ]
+.RB [ \-\-socket
+.IR PATH ]
+.RB [ \-\-audio\-socket
+.IR PATH ]
+.RB [ \-\-capture\-socket
+.IR PATH ]
+.RB [ \-\-lead
+.IR MS ]
+.RB [ \-\-trace
+.IR FILE ]
+.br
+.B bluetooth\-daemon
+.B \-\-version
+.br
+.B bluetooth\-daemon
+.B \-\-help
+.SH "DESCRIPTION"
+.B bluetooth\-daemon
+owns the Bluetooth adapter, the pairing keys and the connections.
+It talks to the Linux kernel Bluetooth Management API directly: it uses
+neither BlueZ, nor libbluetooth, nor D\-Bus.
+.BR bluetoothd
+must not run at the same time (see
+.BR NOTES ),
+and only one manager must drive an adapter, because loading the keys replaces
+the key lists of the kernel.
+.PP
+It is meant to run as a system service, as the user
+.BR bluetooth ,
+which systemd gives the
+.B CAP_NET_ADMIN
+capability the kernel requires to open the management socket.
+The daemon drops it as soon as the socket is open.
+.PP
+The daemon keeps the devices connected without any interface running:
+.IP \(bu 2
+A paired BLE keyboard, mouse or game controller (HID over GATT) is connected
+right after its pairing and again whenever it is in range, trying every five
+seconds when a link drops.
+Its reports are forwarded to the kernel through
+.IR /dev/uhid .
+A device disconnected on purpose stays disconnected until it is connected
+again or the daemon restarts.
+That automatic connection is a setting of each device, on by default and
+saved next to the pairing keys: once it is turned off, the device is only
+connected when a connection is asked, one attempt each time.
+.IP \(bu 2
+A paired Classic audio device (A2DP sink) is connected when a connection is
+asked.
+The stream is SBC (44.1 or 48 kHz, joint stereo first, bitpool up to 53).
+Up to four audio devices can be connected at the same time, each with its own
+stream, volume and microphone.
+.IP \(bu 2
+The volume is set on the device when it supports an absolute volume (AVRCP),
+and the buttons of the device update the volume shown.
+Otherwise the daemon applies it before the encoding, as a gain from \-50 dB at
+1 % to silence at 0.
+.IP \(bu 2
+The audio is sent ahead of real time, to absorb the polling delay of the
+daemon.
+This playback lead adds to the delay of the device itself; it is the same for
+every audio device and is not kept across restarts.
+.PP
+The name of a paired device is saved when a scan or a connection reports it,
+so the device is listed by its name when the daemon starts again.
+.PP
+The interfaces, such as
+.BR bluetooth (1),
+follow and drive the daemon on its control socket.
+.SH "OPTIONS"
+.TP
+.BI \-\-adapter " hciN"
+Use this adapter instead of the first one.
+.TP
+.BI \-\-state\-dir " DIR"
+Directory of the pairing keys, one file per adapter, private and locked while
+the daemon runs.
+The settings and the names of the paired devices are kept next to it, in
+files of the same name followed by
+.I .settings
+and
+.IR .names .
+The default is
+.I $XDG_STATE_HOME/bluetooth
+(or
+.IR ~/.local/state/bluetooth ),
+and the service uses
+.IR /var/lib/bluetooth .
+.TP
+.BI \-\-socket " PATH"
+Control socket (default
+.IR /run/bluetooth/bluetooth.sock ).
+.TP
+.BI \-\-audio\-socket " PATH"
+Socket of the ALSA playback plugin (default
+.IR /run/bluetooth/bluetooth\-audio.sock ).
+.TP
+.BI \-\-capture\-socket " PATH"
+Socket of the ALSA capture plugin (default
+.IR /run/bluetooth/bluetooth\-capture.sock ).
+.TP
+.BI \-\-lead " MS"
+Send the audio
+.I MS
+milliseconds ahead of real time, from 10 to 200 (60 when not given).
+A short lead lowers the latency, at the risk of dropouts when the machine is
+busy.
+.TP
+.BI \-\-trace " FILE"
+Log the management packets, without keys or PINs.
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Print the usage and exit.
+.SH "ALSA PLAYBACK AND CAPTURE"
+Applications play through the ALSA PCM
+.BR bluetooth_out ,
+defined in
+.I 99-bluetooth.conf
+(installed in
+.IR /etc/alsa/conf.d )
+and provided by the plugin
+.IR libasound_module_pcm_bluetooth.so :
+.PP
+.RS
+.nf
+aplay \-D bluetooth_out music.wav
+.fi
+.RE
+.PP
+.B bluetooth_out
+plays on the audio device connected last.
+To choose one when several are connected, define a PCM with its address:
+.PP
+.RS
+.nf
+pcm.speaker { type plug slave.pcm { type bluetooth device "AA:BB:CC:DD:EE:FF" } }
+.fi
+.RE
+.PP
+The PCM cannot be opened until an audio device is connected, and it has only
+the sample rate negotiated with the device:
+.B plug
+converts the rest.
+The stream is suspended once the client has left and its audio has been played.
+.PP
+Recording from the PCM
+.B bluetooth_in
+starts the hands\-free link and the voice link of the audio device connected
+last, or of the one named by
+.BR device :
+.PP
+.RS
+.nf
+arecord \-D bluetooth_in \-f S16_LE \-r 16000 \-c 1 \-d 5 voice.wav
+.fi
+.RE
+.PP
+The daemon finds the Hands\-Free service of the headset, answers its AT
+commands, agrees on the codec (mSBC wide band at 16 kHz when the headset
+supports it, else CVSD at 8 kHz) and opens the SCO voice link.
+The PCM receives the microphone as mono 16\-bit samples, and opening it can
+take several seconds.
+Calls and the earpiece are not handled.
+.SH "CONTROL PROTOCOL"
+The control socket speaks text lines.
+The daemon sends a snapshot of its state whenever it changes: tab\-separated
+records
+.BR state ,
+.BR adapter ,
+.BR status ,
+.BR warning ,
+.BR prompt ,
+one
+.B device
+per device (address, flags, signal strength, name), one
+.B audio
+record per audio device in use (address, state, volume, name) and
+.BR end .
+A snapshot replaces the previous one.
+The client sends one command per line:
+.BR scan ,
+.BR power ,
+.BR adapter ,
+.BR visible ,
+.BR cancel ,
+.BR "accept [input]" ,
+.BR reject ,
+.BR pair ,
+.BR connect ,
+.BR disconnect ,
+.B unpair
+and
+.B tone
+followed by the address of a device,
+.BI volume " ADDR N"
+(N from 0 to 100),
+.BI lead " MS"
+(from 10 to 200) and
+.BI autoconnect " ADDR N"
+(0 turns the automatic connection of the device off, another value turns it
+on).
+.SH "ENVIRONMENT"
+.TP
+.B BLUETOOTH_RUNTIME_DIR
+Absolute path of the directory of the sockets, in place of
+.IR /run/bluetooth .
+.TP
+.B XDG_STATE_HOME
+Base of the default state directory.
+.SH "FILES"
+.TP
+.I /run/bluetooth/
+The sockets
+.IR bluetooth.sock ,
+.I bluetooth\-audio.sock
+and
+.IR bluetooth\-capture.sock ,
+mode 0660, for the users of the group
+.BR bluetooth .
+.TP
+.I /var/lib/bluetooth/
+The pairing keys of the service, with the settings and the names of the
+paired devices, private to it.
+.TP
+.I /usr/lib/systemd/system/bluetooth\-daemon.service
+The systemd service.
+.TP
+.I /usr/lib/udev/rules.d/71\-bluetooth\-uhid.rules
+Gives
+.I /dev/uhid
+to the group
+.BR bluetooth .
+.TP
+.I /usr/lib/modules\-load.d/bluetooth\-daemon.conf
+Loads the
+.B uhid
+module at boot.
+.SH "EXIT STATUS"
+.TP
+.B 0
+Success.
+.TP
+.B 1
+The adapter, a socket, the state directory or the trace file cannot be opened.
+.TP
+.B 2
+Invalid command line; the usage is printed on the standard error.
+.SH "NOTES"
+BlueZ answers the authentication requests and refuses them, so pairing fails
+at once while it runs.
+Mask it, because stopping it is not enough (D\-Bus starts it again):
+.PP
+.RS
+.nf
+systemctl mask \-\-now bluetooth.service
+.fi
+.RE
+.SH "SEE ALSO"
+.BR bluetooth (1)
+.SH "BUGS"
+Report bugs at
+.UR https://github.com/goabonga/bluetooth-gpd/issues
+.UE .
+.SH "AUTHOR"
+Chris <goabonga@pm.me>
