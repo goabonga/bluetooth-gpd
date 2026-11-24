@@ -2,6 +2,9 @@
 # Copyright (c) 2026 Chris <goabonga@pm.me>
 
 CC      ?= cc
+ifeq ($(origin CXX),default)
+CXX := $(if $(findstring clang,$(CC)),clang++,g++)
+endif
 PKG_CONFIG ?= pkg-config
 # libsbc encodes the audio sent to Bluetooth headsets and speakers.
 SBC_CFLAGS := $(shell $(PKG_CONFIG) --cflags sbc)
@@ -11,6 +14,13 @@ CFLAGS  ?= -O2
 # Pass WERROR= to build with warnings only (what a package build does).
 WERROR  ?= -Werror
 CFLAGS  += -std=c11 -Wall -Wextra -Wpedantic $(WERROR) -Iinclude
+CXXFLAGS ?= -O2
+CXXFLAGS += -std=c++11 -Wall -Wextra -Wpedantic $(WERROR) -Iinclude
+# json-c holds the parsed configuration, which toml11 reads through a small
+# C++ bridge; CXXLIBS is the C++ runtime for the programs linked by $(CC).
+JSON_CFLAGS := $(shell $(PKG_CONFIG) --cflags json-c)
+JSON_LIBS   := $(shell $(PKG_CONFIG) --libs json-c)
+CXXLIBS     ?= -lstdc++
 PREFIX  ?= /usr/local
 SYSCONFDIR ?= /etc
 NCURSES_CFLAGS := $(shell $(PKG_CONFIG) --cflags ncursesw)
@@ -41,7 +51,7 @@ ALSA_LIBS   := $(shell $(PKG_CONFIG) --libs alsa)
 PLUGIN      := libasound_module_pcm_bluetooth.so
 ALSA_PLUGIN_DIR ?= $(PREFIX)/lib/alsa-lib
 SANITIZE ?= address,undefined
-SOURCES := $(wildcard src/*.c alsa/*.c include/*.h tests/*.c)
+SOURCES := $(wildcard src/*.c src/*.cpp alsa/*.c include/*.h tests/*.c)
 HEADERS := $(wildcard include/*.h)
 BUILD   := build
 
@@ -60,8 +70,10 @@ $(LIB): $(LIB_OBJ)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(BUILD)/bluetooth: $(BUILD)/main.o $(BUILD)/ui.o $(BUILD)/help.o $(LIB) $(CTUI_DEP)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/ui.o $(BUILD)/help.o $(LIB) $(CTUI_LIBS)
+UI_OBJ := $(BUILD)/ui.o $(BUILD)/help.o $(BUILD)/config.o $(BUILD)/toml_bridge.o
+
+$(BUILD)/bluetooth: $(BUILD)/main.o $(UI_OBJ) $(LIB) $(CTUI_DEP)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(BUILD)/main.o $(UI_OBJ) $(LIB) $(CTUI_LIBS) $(JSON_LIBS) $(CXXLIBS)
 
 $(BUILD)/bluetooth-daemon: $(BUILD)/daemon_main.o $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(BUILD)/daemon_main.o $(LIB) -lutil $(SBC_LIBS)
@@ -70,7 +82,10 @@ $(BUILD)/$(PLUGIN): alsa/pcm_bluetooth.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(ALSA_CFLAGS) -fPIC -DPIC -shared $(LDFLAGS) -o $@ $< $(ALSA_LIBS)
 
 $(BUILD)/%.o: src/%.c $(HEADERS) | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) $(JSON_CFLAGS) -c -o $@ $<
+
+$(BUILD)/toml_bridge.o: src/toml_bridge.cpp include/toml_bridge.h | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(JSON_CFLAGS) -c -o $@ $<
 
 $(BUILD):
 	mkdir -p $@
@@ -112,7 +127,8 @@ format-check: ## Check the formatting without modifying files.
 	clang-format --dry-run -Werror $(SOURCES)
 
 lint: $(CTUI_DEP) ## Analyse the sources with clang-tidy.
-	clang-tidy --quiet $(filter %.c,$(SOURCES)) -- -std=c11 -Iinclude $(CPPFLAGS) $(ALSA_CFLAGS) $(CTUI_CFLAGS)
+	clang-tidy --quiet $(filter %.c,$(SOURCES)) -- -std=c11 -Iinclude $(CPPFLAGS) $(ALSA_CFLAGS) $(CTUI_CFLAGS) $(JSON_CFLAGS)
+	clang-tidy --quiet $(filter %.cpp,$(SOURCES)) -- -std=c++11 -Iinclude $(CPPFLAGS) $(JSON_CFLAGS)
 
 install: all ## Install under PREFIX, honouring DESTDIR.
 	install -Dm755 $(BUILD)/bluetooth $(DESTDIR)$(PREFIX)/bin/bluetooth
@@ -161,9 +177,12 @@ help: ## Show the targets and the build options.
 	@printf '\nOptions:\n'
 	@printf '  %-16s %s\n' \
 		'CC' 'C compiler (default: cc).' \
+		'CXX' 'C++ compiler of the toml11 bridge (g++, or clang++ with CC=clang).' \
 		'CFLAGS' 'C compiler flags (default: -O2 plus the required C11 flags).' \
+		'CXXFLAGS' 'C++ compiler flags (default: -O2 plus the required C++11 flags).' \
 		'CPPFLAGS' 'Preprocessor flags; the libsbc flags are added.' \
 		'LDFLAGS' 'Linker flags.' \
+		'CXXLIBS' 'C++ runtime linked into the interface (default: -lstdc++).' \
 		'WERROR' 'Flag turning warnings into errors (default: -Werror; empty keeps them warnings).' \
 		'PKG_CONFIG' 'pkg-config executable (default: pkg-config).' \
 		'CTUI_DIR' 'ctui checkout to build against (default: the installed ctui, else ../ctui).' \
