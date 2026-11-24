@@ -21,11 +21,6 @@ static const ctui_table_column columns[COLS_] = {
     [COL_RSSI] = {.title = "RSSI", .width = 4, .align = CTUI_TABLE_RIGHT},
 };
 
-static const char *const hints =
-    "F1 help  s scan  v visible  p pair  c connect  t tone  +/- volume  "
-    "[/] lead  d disconnect  r auto  "
-    "x forget  o power  a adapter  Tab filter  Esc cancel  q quit";
-
 static void say(struct bgpd_mgmt *m, const char *text)
 {
 	snprintf(m->status, sizeof(m->status), "%s", text);
@@ -129,7 +124,6 @@ void bgpd_ui_demo(struct bgpd_mgmt *m)
 		d->has_rssi = true;
 		d->rssi = -40 - 15 * i;
 	}
-	snprintf(m->status, sizeof(m->status), "DEMO: no hardware access");
 }
 
 void bgpd_ui_init(struct bgpd_ui *ui, struct bgpd_mgmt *m, bool demo)
@@ -294,8 +288,6 @@ void bgpd_ui_draw(struct bgpd_ui *ui)
 		ctui_put(LINES - 4, 1, COLS - 2, m->warning,
 			 ctui_attr(CTUI_PAIR_ERROR, true));
 	ctui_put(LINES - 3, 1, COLS - 2, m->status, body);
-	ctui_put(LINES - 2, 1, COLS - 2, hints,
-		 ctui_attr(CTUI_PAIR_MUTED, false));
 	draw_dialog(ui);
 	bgpd_help_draw(&ui->help);
 	refresh();

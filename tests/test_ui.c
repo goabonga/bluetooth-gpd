@@ -176,7 +176,6 @@ static void test_demo(const char *program)
 
 	start(program, args);
 	CHECK(seen("Audio headset"));
-	CHECK(seen("DEMO: no hardware access"));
 	CHECK(seen("P C S A"));
 	type("s");
 	CHECK(seen("active"));
