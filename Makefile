@@ -95,6 +95,11 @@ $(BUILD)/test_alsa: tests/test_alsa.c $(CORE_C) $(HEADERS) $(BUILD)/$(PLUGIN) | 
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(ALSA_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
 		$(LDFLAGS) -o $@ $< $(CORE_C) $(ALSA_LIBS) -lutil $(SBC_LIBS)
 
+# The shortcuts dialog test links the dialog and ctui.
+$(BUILD)/test_help: tests/test_help.c src/help.c $(HEADERS) $(CTUI_DEP) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
+		$(LDFLAGS) -o $@ $< src/help.c $(CTUI_LIBS)
+
 # The interface test links the interface and ctui, and draws on /dev/null.
 $(BUILD)/test_ui_client: tests/test_ui_client.c src/ui.c src/help.c $(CORE_C) $(HEADERS) $(CTUI_DEP) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \

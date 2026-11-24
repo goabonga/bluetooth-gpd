@@ -154,6 +154,80 @@ static void test_demo(const char *program)
 	CHECK(finish() == 0);
 }
 
+/* The cell of the close button of the shortcuts dialog on the test screen,
+ * which the unit test of the dialog computes. */
+static bool close_button(const char *program, int *y, int *x)
+{
+	char helper[256], text[64] = "", *end;
+	const char *slash = strrchr(program, '/');
+	int fds[2], status;
+	pid_t pid;
+	ssize_t n;
+
+	snprintf(helper, sizeof(helper), "%.*s/test_help",
+		 slash != NULL ? (int)(slash - program) : 1,
+		 slash != NULL ? program : ".");
+	if (pipe(fds) < 0)
+		return false;
+	pid = fork();
+	if (pid == 0) {
+		dup2(fds[1], STDOUT_FILENO);
+		close(fds[0]);
+		close(fds[1]);
+		/* The helper is the one the Makefile built next to the program.
+		 */
+		/* NOLINTNEXTLINE(clang-analyzer-optin.taint.GenericTaint) */
+		execl(helper, helper, "--close", "24", "100", (char *)NULL);
+		_exit(127);
+	}
+	close(fds[1]);
+	n = read(fds[0], text, sizeof(text) - 1);
+	close(fds[0]);
+	if (pid < 0 || waitpid(pid, &status, 0) < 0 || n <= 0 ||
+	    !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+		return false;
+	*y = (int)strtol(text, &end, 10);
+	*x = (int)strtol(end, NULL, 10);
+	return true;
+}
+
+/* Opens the shortcuts with keys, closes them with the closing input, and
+ * checks that the interface is back: s starts a scan, which an open dialog
+ * would not do. */
+static void help_round(const char *program, const char *opener,
+		       const char *closer)
+{
+	char *args[] = {"--demo", "--ascii"};
+
+	start(program, args);
+	CHECK(seen("Audio headset"));
+	type(opener);
+	CHECK(seen("Keyboard shortcuts"));
+	CHECK(seen("Show the keyboard shortcuts"));
+	type(closer);
+	type("s");
+	CHECK(seen("active"));
+	type("q");
+	CHECK(finish() == 0);
+}
+
+/* F1 and ? open the shortcuts; each closing key and the close button, a
+ * real SGR mouse click, leave them. */
+static void test_help(const char *program)
+{
+	static const char *const closers[] = {"\033", "\n", "q", "?", "\033OP"};
+	char click[48];
+	int y, x;
+
+	help_round(program, "\033OP", "\033");
+	for (size_t i = 0; i < sizeof(closers) / sizeof(closers[0]); i++)
+		help_round(program, "?", closers[i]);
+	CHECK(close_button(program, &y, &x));
+	snprintf(click, sizeof(click), "\033[<0;%d;%dM\033[<0;%d;%dm", x + 1,
+		 y + 1, x + 1, y + 1);
+	help_round(program, "\033OP", click);
+}
+
 static struct bgpd_ipc_server server;
 static struct bgpd_mgmt daemon_state;
 static struct bgpd_ipc_command received[8];
@@ -224,6 +298,7 @@ int main(int argc, char **argv)
 	}
 	test_options(argv[1]);
 	test_demo(argv[1]);
+	test_help(argv[1]);
 	test_client(argv[1]);
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
