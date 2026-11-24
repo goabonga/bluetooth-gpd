@@ -84,6 +84,7 @@ $(CTUI_DIR)/build/libctui.a:
 # platform rejects them.
 test: all $(TESTS) ## Build and run the unit tests.
 	@for t in $(TESTS); do echo $$t; $$t $(BUILD)/bluetooth || exit 1; done
+	sh tests/test-install.sh
 
 $(BUILD)/test_%: tests/test_%.c $(CORE_C) $(HEADERS) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
