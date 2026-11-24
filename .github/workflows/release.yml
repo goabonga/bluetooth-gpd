@@ -238,6 +238,7 @@ jobs:
           mkdir -p "dist/${name}"
           cp build/bluetooth build/bluetooth-daemon \
             build/libasound_module_pcm_bluetooth.so alsa/99-bluetooth.conf \
+            doc/bluetooth.1 doc/bluetooth-daemon.8 \
             LICENSE README.md "dist/${name}/"
           tar -C dist -czf "dist/${name}.tar.gz" "$name"
           rm -rf "dist/${name}"
