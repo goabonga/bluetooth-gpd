@@ -97,6 +97,7 @@ connects as soon as it runs.
 | a | Switch to the next adapter |
 | Tab | Show all devices or the paired ones |
 | Esc | Cancel the pairing in progress |
+| F1, ? | Show the keyboard shortcuts in a dialog, which Esc, Enter, q, F1, ? or its close button close |
 | q | Quit the interface; the daemon keeps the devices connected |
 
 A BLE keyboard, mouse or game controller (HID over GATT, such as a Flipper
