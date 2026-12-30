@@ -84,6 +84,7 @@ connects as soon as it runs.
 | c | Connect a paired device: a BLE device is served as an input device (HID over GATT), a Classic one opens its audio stream (A2DP) |
 | t | Play a three second test tone on the selected Classic audio device |
 | + / - | Raise or lower by 5 % the volume of the selected audio device, else of the first one |
+| [ / ] | Shorten or lengthen by 10 ms the playback lead of the audio |
 | d | Disconnect the selected device, which then stays disconnected |
 | x | Forget the device and its pairing, after confirmation |
 | o | Turn the adapter on or off |
@@ -112,8 +113,10 @@ The daemon sends the audio ahead of real time, to absorb its own polling
 delay: this playback lead is 60 ms, and it adds to the delay of the device
 itself. `bluetooth-daemon --lead MS` sets it, from 10 to 200 ms: a short
 lead such as 20 ms brings the sound closer to the picture of a video, at the
-risk of dropouts when the machine is busy. The lead is the same for every
-audio device and is not kept across restarts of the daemon.
+risk of dropouts when the machine is busy. `[` and `]` change it while the
+daemon runs, and a stream being played follows at once; the interface shows
+it next to the audio devices. The lead is the same for every audio device
+and is not kept across restarts of the daemon.
 
 ## Playing audio
 

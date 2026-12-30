@@ -22,7 +22,8 @@ static const ctui_table_column columns[COLS_] = {
 };
 
 static const char *const hints =
-    "s scan  v visible  p pair  c connect  t tone  +/- volume  d disconnect  "
+    "s scan  v visible  p pair  c connect  t tone  +/- volume  [/] lead  "
+    "d disconnect  "
     "x forget  o power  a adapter  Tab filter  Esc cancel  q quit";
 
 static void say(struct bgpd_mgmt *m, const char *text)
@@ -251,6 +252,10 @@ void bgpd_ui_draw(struct bgpd_ui *ui)
 						     "streaming"};
 		size_t used = (size_t)snprintf(line, sizeof(line), "Audio:");
 
+		if (m->lead_ms != 0)
+			used =
+			    (size_t)snprintf(line, sizeof(line),
+					     "Audio, lead %u ms:", m->lead_ms);
 		for (size_t i = 0; i < m->audio_count && used < sizeof(line);
 		     i++)
 			used += (size_t)snprintf(
@@ -336,6 +341,24 @@ static void change_volume(struct bgpd_ui *ui, int step)
 	volume = (target->volume < 0 ? 50 : target->volume) + step;
 	memcpy(command.addr, target->addr, BGPD_ADDR_SIZE);
 	command.value = volume < 0 ? 0 : volume > 100 ? 100 : volume;
+	if (bgpd_ipc_send(ui->client, &command) < 0)
+		say(ui->mgmt, "The daemon is not reachable");
+}
+
+#define LEAD_STEP 10
+
+/* Shortens or lengthens the playback lead of the daemon. */
+static void change_lead(struct bgpd_ui *ui, int step)
+{
+	struct bgpd_ipc_command command = {.kind = BGPD_IPC_LEAD};
+	unsigned int known = ui->mgmt->lead_ms;
+	int lead = (int)(known != 0 ? known : BGPD_LEAD_DEFAULT_MS) + step;
+
+	if (lead < (int)BGPD_LEAD_MIN_MS)
+		lead = (int)BGPD_LEAD_MIN_MS;
+	if (lead > (int)BGPD_LEAD_MAX_MS)
+		lead = (int)BGPD_LEAD_MAX_MS;
+	command.value = lead;
 	if (bgpd_ipc_send(ui->client, &command) < 0)
 		say(ui->mgmt, "The daemon is not reachable");
 }
@@ -451,6 +474,8 @@ bool bgpd_ui_key(struct bgpd_ui *ui, int key)
 		visible(ui);
 	else if ((key == '+' || key == '=' || key == '-') && ui->client != NULL)
 		change_volume(ui, key == '-' ? -VOLUME_STEP : VOLUME_STEP);
+	else if ((key == '[' || key == ']') && ui->client != NULL)
+		change_lead(ui, key == '[' ? -LEAD_STEP : LEAD_STEP);
 	if (!m->ready || ui->visible == 0)
 		return true;
 	ctui_table_key(&ui->table, key, LINES - 8);

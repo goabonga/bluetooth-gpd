@@ -38,7 +38,7 @@ static struct bgpd_mgmt *daemon_state = &daemon_storage;
 static struct bgpd_ipc_client client_storage;
 static struct bgpd_mgmt mirror_storage;
 static struct bgpd_ui ui_storage;
-static struct bgpd_ipc_command received[16];
+static struct bgpd_ipc_command received[32];
 static size_t received_count;
 
 static void handler(void *context, const struct bgpd_ipc_command *command)
@@ -184,6 +184,34 @@ int main(void)
 	CHECK(c != NULL && c->value == 55 &&
 	      memcmp(c->addr, headset, BGPD_ADDR_SIZE) == 0);
 	CHECK(press(ui, KEY_UP) == NULL);
+
+	/* The playback lead of the daemon is shown and changed by 10 ms,
+	 * within its bounds. */
+	daemon_state->lead_ms = 60;
+	exchange(ui);
+	{
+		char shown[32] = "";
+
+		mvinnstr(3, 2, shown, sizeof(shown) - 1);
+		CHECK(strncmp(shown, "Audio, lead 60 ms: ", 19) == 0);
+	}
+	c = press(ui, '[');
+	CHECK(c != NULL && c->kind == BGPD_IPC_LEAD && c->value == 50);
+	c = press(ui, ']');
+	CHECK(c != NULL && c->kind == BGPD_IPC_LEAD && c->value == 70);
+	daemon_state->lead_ms = 15;
+	exchange(ui);
+	c = press(ui, '[');
+	CHECK(c != NULL && c->value == 10);
+	daemon_state->lead_ms = 195;
+	exchange(ui);
+	c = press(ui, ']');
+	CHECK(c != NULL && c->value == 200);
+	/* A daemon that does not tell its lead has the default one. */
+	daemon_state->lead_ms = 0;
+	exchange(ui);
+	c = press(ui, '[');
+	CHECK(c != NULL && c->value == 50);
 	daemon_state->audio_count = 0;
 	exchange(ui);
 
