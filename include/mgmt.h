@@ -79,7 +79,8 @@ struct bgpd_audio_info {
 	uint8_t addr[BGPD_ADDR_SIZE];
 	char name[BGPD_NAME_SIZE];
 	enum bgpd_audio_state state;
-	int volume; /* 0 to 100, or -1 when unknown */
+	int volume;  /* 0 to 100, or -1 when unknown */
+	int battery; /* 0 to 100, or -1 when the device did not report it */
 };
 
 struct bgpd_mgmt {

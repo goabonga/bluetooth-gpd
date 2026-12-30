@@ -169,6 +169,15 @@ static void test_audio_devices(struct bgpd_ipc_client *client,
 		     BGPD_ADDR_SIZE) == 0);
 	CHECK(memcmp(daemon->audios[1].voice.target, address[1],
 		     BGPD_ADDR_SIZE) == 0);
+	/* The battery level a headset reported is kept once its hands-free
+	 * link has ended. */
+	CHECK(m->audio[0].battery == -1 && m->audio[1].battery == -1);
+	daemon->audios[1].voice.hfp.battery = 70;
+	bgpd_daemon_poll(daemon);
+	CHECK(m->audio[0].battery == -1 && m->audio[1].battery == 70);
+	daemon->audios[1].voice.hfp.battery = -1;
+	bgpd_daemon_poll(daemon);
+	CHECK(m->audio[1].battery == 70);
 	command(client, daemon, mirror, BGPD_IPC_TONE, address[1]);
 	CHECK(daemon->audios[1].audio.tone_ms > 0 &&
 	      daemon->audios[0].audio.tone_ms == 0);
@@ -215,9 +224,15 @@ static void test_audio_devices(struct bgpd_ipc_client *client,
 	close(stream);
 
 	/* Leaving frees the slot; the number of devices is limited. */
+	daemon->audios[0].voice.hfp.battery = 40;
+	bgpd_daemon_poll(daemon);
+	CHECK(m->audio[0].battery == 40);
 	command(client, daemon, mirror, BGPD_IPC_DISCONNECT, address[0]);
 	CHECK(mirror->audio_count == 1);
 	command(client, daemon, mirror, BGPD_IPC_CONNECT, address[2]);
+	/* The device that takes the slot does not inherit the level. */
+	CHECK(memcmp(m->audio[0].addr, address[2], BGPD_ADDR_SIZE) == 0);
+	CHECK(m->audio[0].battery == -1 && m->audio[1].battery == 70);
 	command(client, daemon, mirror, BGPD_IPC_CONNECT, address[3]);
 	command(client, daemon, mirror, BGPD_IPC_CONNECT, address[4]);
 	CHECK(mirror->audio_count == BGPD_DAEMON_AUDIOS);
