@@ -27,6 +27,10 @@
 #define AG_CODEC_NEGOTIATION (1U << 9U)
 #define GAIN_MAX 15U
 #define GAIN_NONE ((unsigned int)-1)
+/* Apple accessory commands: the feature and the key of the battery level. */
+#define XAPL_BATTERY (1U << 1U)
+#define ACCEV_BATTERY 1
+#define ACCEV_BATTERY_MAX 9
 
 struct sockaddr_rc {
 	sa_family_t family;
@@ -87,6 +91,7 @@ void bgpd_hfp_init(struct bgpd_hfp *h)
 	memset(h, 0, sizeof(*h));
 	h->fd = -1;
 	h->speaker = h->microphone = GAIN_NONE;
+	h->battery = -1;
 	h->open_channel = open_rfcomm;
 	bgpd_sdp_init(&h->sdp);
 }
@@ -107,6 +112,7 @@ void bgpd_hfp_close(struct bgpd_hfp *h)
 	h->features = 0;
 	h->msbc = h->codec_selected = false;
 	h->speaker = h->microphone = GAIN_NONE;
+	h->battery = -1;
 }
 
 enum bgpd_hfp_codec bgpd_hfp_codec(const struct bgpd_hfp *h)
@@ -183,6 +189,46 @@ static long argument(const char *text)
 	return end != text && errno == 0 ? value : -1;
 }
 
+/* Reads the next number of a comma-separated list; false when there is none. */
+static bool next_number(const char **text, long *value)
+{
+	char *end;
+
+	errno = 0;
+	*value = strtol(*text, &end, 10);
+	if (end == *text || errno != 0 || *value < 0 ||
+	    (*end != ',' && *end != '\0'))
+		return false;
+	*text = *end == ',' ? end + 1 : end;
+	return true;
+}
+
+/*
+ * AT+IPHONEACCEV=count,key,value,...: the state of an Apple accessory. Key
+ * 1 is its battery level, from 0 to 9. Returns false when it is malformed.
+ */
+static bool on_accessory_event(struct bgpd_hfp *h, const char *list)
+{
+	long count, key, value;
+	int battery = h->battery;
+
+	if (!next_number(&list, &count) || count < 1)
+		return false;
+	for (long i = 0; i < count; i++) {
+		if (!next_number(&list, &key) || !next_number(&list, &value))
+			return false;
+		if (key != ACCEV_BATTERY)
+			continue;
+		if (value > ACCEV_BATTERY_MAX)
+			value = ACCEV_BATTERY_MAX;
+		battery = (int)(value + 1) * 10;
+	}
+	if (*list != '\0')
+		return false;
+	h->battery = battery;
+	return true;
+}
+
 static void on_command(struct bgpd_hfp *h, const char *at)
 {
 	long value;
@@ -243,9 +289,21 @@ static void on_command(struct bgpd_hfp *h, const char *at)
 	} else if (strncmp(at, "AT+NREC=", 8) == 0 ||
 		   strncmp(at, "AT+CLIP=", 8) == 0 ||
 		   strncmp(at, "AT+CCWA=", 8) == 0 ||
-		   strcmp(at, "AT+CHLD=?") == 0 ||
-		   strncmp(at, "AT+XAPL=", 8) == 0) {
+		   strcmp(at, "AT+CHLD=?") == 0) {
 		rc = reply(h, OK);
+	} else if (strncmp(at, "AT+XAPL=", 8) == 0) {
+		/* vendor-product-version,features: battery reports wanted. */
+		const char *features = strrchr(at, ',');
+
+		value = features != NULL ? argument(features + 1) : -1;
+		if (value >= 0 && ((unsigned long)value & XAPL_BATTERY) != 0)
+			rc = reply(h, "\r\n+XAPL=iPhone,%u\r\n" OK,
+				   XAPL_BATTERY);
+		else
+			rc = reply(h, OK);
+	} else if (strncmp(at, "AT+IPHONEACCEV=", 15) == 0) {
+		rc =
+		    reply(h, on_accessory_event(h, at + 15) ? OK : ERROR_REPLY);
 	} else {
 		rc = reply(h, ERROR_REPLY);
 	}

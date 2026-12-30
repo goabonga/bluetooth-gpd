@@ -143,6 +143,58 @@ static void test_narrow_band(void)
 	CHECK(bgpd_hfp_set_speaker(&h, 3) == -1);
 }
 
+/* The battery level of the headset, as the Apple accessory commands give it. */
+static void test_apple_battery(void)
+{
+	attach();
+	CHECK(h.battery == -1);
+	send_at("AT+BRSF=0\r");
+	send_at("AT+CMER=3,0,0,1\r");
+	CHECK(h.state == BGPD_HFP_READY);
+
+	/* A headset that reports its battery (feature bit 1) is told so. */
+	send_at("AT+XAPL=05AC-1702-0277,2\r");
+	CHECK(strstr(answer, "+XAPL=iPhone,2\r\n") != NULL &&
+	      strstr(answer, "OK") != NULL);
+	send_at("AT+XAPL=0000-0000-0100,29\r");
+	CHECK(strstr(answer, "+XAPL") == NULL && strstr(answer, "OK") != NULL);
+	send_at("AT+XAPL=garbage\r");
+	CHECK(strstr(answer, "+XAPL") == NULL && strstr(answer, "OK") != NULL);
+	CHECK(h.battery == -1);
+
+	/* The level goes from 0 to 9: tenths, rounded up. */
+	send_at("AT+IPHONEACCEV=1,1,6\r");
+	CHECK(strstr(answer, "OK") != NULL && h.battery == 70);
+	send_at("AT+IPHONEACCEV=2,1,0,2,1\r");
+	CHECK(strstr(answer, "OK") != NULL && h.battery == 10);
+	send_at("AT+IPHONEACCEV=2,2,0,1,9\r");
+	CHECK(h.battery == 100);
+	send_at("AT+IPHONEACCEV=1,1,42\r");
+	CHECK(h.battery == 100);
+	/* The dock state alone says nothing about the battery. */
+	send_at("AT+IPHONEACCEV=1,2,1\r");
+	CHECK(strstr(answer, "OK") != NULL && h.battery == 100);
+
+	/* A malformed report is refused and changes nothing. */
+	send_at("AT+IPHONEACCEV=1,1,3\r");
+	CHECK(h.battery == 40);
+	send_at("AT+IPHONEACCEV=2,1,5\r");
+	CHECK(strstr(answer, "ERROR") != NULL && h.battery == 40);
+	send_at("AT+IPHONEACCEV=1,1,5,7\r");
+	CHECK(strstr(answer, "ERROR") != NULL && h.battery == 40);
+	send_at("AT+IPHONEACCEV=1,1,-5\r");
+	CHECK(strstr(answer, "ERROR") != NULL && h.battery == 40);
+	send_at("AT+IPHONEACCEV=0\r");
+	CHECK(strstr(answer, "ERROR") != NULL);
+	send_at("AT+IPHONEACCEV=\r");
+	CHECK(strstr(answer, "ERROR") != NULL && h.battery == 40);
+
+	/* The level is that of the link: it goes with it. */
+	bgpd_hfp_close(&h);
+	CHECK(h.battery == -1);
+	close(peer);
+}
+
 /* Fake SDP server and RFCOMM channel for the connection. */
 static int sdp_end, rfcomm_end, sdp_peer, rfcomm_peer;
 static uint8_t opened_channel;
@@ -226,6 +278,7 @@ int main(void)
 {
 	test_wide_band();
 	test_narrow_band();
+	test_apple_battery();
 	test_connect();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
