@@ -108,6 +108,17 @@ device when it has an absolute volume (AVRCP), and the buttons of the device
 then update the volume shown; otherwise the daemon applies it before the
 encoding, as a gain from -50 dB at 1 % to silence at 0.
 
+The playback buttons of a headset or speaker (the AVRCP pass through
+commands play, pause, stop, forward and backward) become media keys: once
+the control channel of the device is open, the daemon creates an input
+device named `Bluetooth media keys` through `/dev/uhid`, a consumer control
+that reports Play, Play/Pause (for pause), Stop, Scan Next Track and Scan
+Previous Track, which the kernel turns into `KEY_PLAY`, `KEY_PLAYPAUSE`,
+`KEY_STOPCD`, `KEY_NEXTSONG` and `KEY_PREVIOUSSONG` for the desktop or a
+key daemon to bind. A button whose release does not come within two seconds
+is released. The other buttons are answered "not implemented", and so are
+these when `/dev/uhid` cannot be opened.
+
 ## Playing audio
 
 Applications play through the ALSA PCM `bluetooth_out` (`make install`
