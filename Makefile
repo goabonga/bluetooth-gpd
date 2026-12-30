@@ -120,6 +120,7 @@ install: all ## Install under PREFIX, honouring DESTDIR
 	install -Dm755 $(BUILD)/$(PLUGIN) $(DESTDIR)$(ALSA_PLUGIN_DIR)/$(PLUGIN)
 	install -Dm644 alsa/99-bluetooth.conf $(DESTDIR)$(SYSCONFDIR)/alsa/conf.d/99-bluetooth.conf
 	install -Dm644 pipewire/50-bluetooth.conf $(DESTDIR)$(DATADIR)/pipewire/50-bluetooth.conf
+	install -Dm644 pulse/bluetooth.pa $(DESTDIR)$(DATADIR)/pulse/bluetooth.pa
 	sed 's|@BINDIR@|$(PREFIX)/bin|' systemd/bluetooth-daemon.service.in > $(BUILD)/bluetooth-daemon.service
 	install -Dm644 $(BUILD)/bluetooth-daemon.service $(DESTDIR)$(PREFIX)/lib/systemd/system/bluetooth-daemon.service
 	install -Dm644 udev/71-bluetooth-uhid.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/71-bluetooth-uhid.rules
@@ -141,7 +142,8 @@ uninstall: ## Remove the files installed under PREFIX
 	rm -f $(DESTDIR)$(ALSA_PLUGIN_DIR)/$(PLUGIN)
 	rm -f $(DESTDIR)$(SYSCONFDIR)/alsa/conf.d/99-bluetooth.conf
 	rm -f $(DESTDIR)$(DATADIR)/pipewire/50-bluetooth.conf
-	-rmdir $(DESTDIR)$(DATADIR)/pipewire $(DESTDIR)$(DATADIR) 2>/dev/null
+	rm -f $(DESTDIR)$(DATADIR)/pulse/bluetooth.pa
+	-rmdir $(DESTDIR)$(DATADIR)/pipewire $(DESTDIR)$(DATADIR)/pulse $(DESTDIR)$(DATADIR) 2>/dev/null
 	rm -f $(DESTDIR)$(PREFIX)/lib/systemd/system/bluetooth-daemon.service
 	rm -f $(DESTDIR)$(PREFIX)/lib/udev/rules.d/71-bluetooth-uhid.rules
 	rm -f $(DESTDIR)$(PREFIX)/lib/sysusers.d/bluetooth-daemon.conf

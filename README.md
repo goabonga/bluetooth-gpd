@@ -210,10 +210,30 @@ device is connected:
   again once the device is back and PipeWire has closed and reopened the
   PCM; restarting PipeWire does it in any case.
 
-This was checked with PipeWire 1.6 against a stand-in for the sockets of the
-daemon: the sink plays and the source records at the rate of the device. It
-has not been tried with a real headset, nor under a session manager such as
-WirePlumber.
+For PulseAudio, `pulse/bluetooth.pa` loads `module-alsa-sink` and
+`module-alsa-source` on the same PCMs, with the same limits. Copy it into
+`/etc/pulse/default.pa.d/`, which the stock `default.pa` reads, and restart
+PulseAudio:
+
+```bash
+sudo install -Dm644 /usr/share/bluetooth-gpd/pulse/bluetooth.pa /etc/pulse/default.pa.d/bluetooth.pa
+```
+
+The same modules can be loaded into a server that already runs, once the
+audio device is connected, with PulseAudio or with the PulseAudio server of
+PipeWire:
+
+```bash
+pactl load-module module-alsa-sink device=bluetooth_out sink_name=bluetooth_out
+pactl load-module module-alsa-source device=bluetooth_in source_name=bluetooth_in channels=1 mmap=no
+```
+
+The PipeWire drop-in was checked with PipeWire 1.6 against a stand-in for the
+sockets of the daemon: the sink plays and the source records at the rate of
+the device. The two `pactl` commands were checked the same way with the
+PulseAudio server of PipeWire, where they create the same nodes. Nothing here
+has been tried with a real headset or under a session manager such as
+WirePlumber, and the PulseAudio script has not been run by PulseAudio itself.
 
 ## Control protocol
 
