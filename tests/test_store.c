@@ -136,10 +136,163 @@ static void test_corrupt_and_permissions(void)
 	CHECK(chmod(dir, 0700) == 0);
 }
 
+/* Reads a file of the store; returns its size, or 0. */
+static size_t slurp(const char *name, uint8_t *data, size_t size)
+{
+	char path[300];
+	ssize_t n;
+	int fd;
+
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return 0;
+	n = read(fd, data, size);
+	close(fd);
+	return n > 0 ? (size_t)n : 0;
+}
+
+static void spill(const char *name, const uint8_t *data, size_t size)
+{
+	char path[300];
+	int fd;
+
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	CHECK(fd >= 0 && write(fd, data, size) == (ssize_t)size);
+	close(fd);
+}
+
+static void test_settings(void)
+{
+	static uint8_t before[4096], after[4096];
+	uint8_t mouse[36], keyboard[36], headset[25];
+	const uint8_t unknown[BGPD_ADDR_SIZE] = {
+	    9, 0, 0, 0, 0, 0, BGPD_ADDR_LE_PUBLIC};
+	size_t size;
+
+	ltk_key(mouse, 5);
+	ltk_key(keyboard, 6);
+	link_key(headset, 7);
+	CHECK(bgpd_store_open(&a, dir) == 0);
+	CHECK(bgpd_store_load(&a, "set.keys") == 0);
+	CHECK(bgpd_store_add(&a, BGPD_KEY_LTK, mouse, 36) == 0);
+	CHECK(bgpd_store_add(&a, BGPD_KEY_LTK, keyboard, 36) == 0);
+	CHECK(bgpd_store_add(&a, BGPD_KEY_LINK, headset, 25) == 0);
+
+	/* The automatic connection is on until it is turned off. */
+	CHECK(bgpd_store_autoconnect(&a, mouse));
+	CHECK(bgpd_store_autoconnect(&a, unknown));
+	CHECK(bgpd_store_set_autoconnect(&a, unknown, false) == -1);
+	CHECK(errno == ENOENT);
+	CHECK(bgpd_store_set_autoconnect(&a, mouse, true) == 0);
+	CHECK(slurp("set.keys.settings", after, sizeof(after)) == 0);
+
+	/* Turning it off leaves the file of the keys as it was. */
+	size = slurp("set.keys", before, sizeof(before));
+	CHECK(size == 11 + 3 * 38);
+	CHECK(bgpd_store_set_autoconnect(&a, mouse, false) == 0);
+	CHECK(bgpd_store_set_autoconnect(&a, mouse, false) == 0);
+	CHECK(!bgpd_store_autoconnect(&a, mouse));
+	CHECK(bgpd_store_autoconnect(&a, keyboard));
+	CHECK(a.setting_count == 1);
+	CHECK(slurp("set.keys", after, sizeof(after)) == size);
+	CHECK(memcmp(before, after, size) == 0);
+	bgpd_store_close(&a);
+
+	/* It is still off after a restart, and the keys are all there. */
+	CHECK(bgpd_store_open(&b, dir) == 0);
+	CHECK(bgpd_store_load(&b, "set.keys") == 0 && b.count == 3);
+	CHECK(!bgpd_store_autoconnect(&b, mouse));
+	CHECK(bgpd_store_autoconnect(&b, keyboard));
+	CHECK(bgpd_store_set_autoconnect(&b, keyboard, false) == 0);
+
+	/* A device that is forgotten and paired again starts over. */
+	CHECK(bgpd_store_forget(&b, mouse) == 0 && b.count == 2);
+	CHECK(bgpd_store_add(&b, BGPD_KEY_LTK, mouse, 36) == 0);
+	CHECK(bgpd_store_autoconnect(&b, mouse));
+	bgpd_store_close(&b);
+	CHECK(bgpd_store_open(&a, dir) == 0);
+	CHECK(bgpd_store_load(&a, "set.keys") == 0 && a.count == 3);
+	CHECK(bgpd_store_autoconnect(&a, mouse));
+	CHECK(!bgpd_store_autoconnect(&a, keyboard));
+
+	/* Turned on again, nothing is left to keep. */
+	CHECK(bgpd_store_set_autoconnect(&a, keyboard, true) == 0);
+	CHECK(a.setting_count == 0);
+	CHECK(bgpd_store_load(&a, "set.keys") == 0 && a.count == 3);
+	CHECK(bgpd_store_autoconnect(&a, keyboard));
+
+	/* It cannot be saved before a file is selected. */
+	bgpd_store_close(&a);
+	CHECK(bgpd_store_open(&a, dir) == 0);
+	CHECK(bgpd_store_set_autoconnect(&a, mouse, false) == -1);
+	bgpd_store_close(&a);
+}
+
+/* A store written by a version without settings, and damaged settings. */
+static void test_settings_compatibility(void)
+{
+	static const uint8_t garbage[] = "garbage-garbage";
+	uint8_t file[11 + 3 * 8] = {'B', 'G', 'P',  'D', 'S', 'E',
+				    'T', '1', '\n', 3,	 0};
+	uint8_t mouse[36], keyboard[36], data[64] = {0};
+
+	ltk_key(mouse, 5);
+	ltk_key(keyboard, 6);
+	CHECK(bgpd_store_open(&a, dir) == 0);
+
+	/* Only the file of the keys: every device is connected by itself. */
+	{
+		char path[300];
+
+		snprintf(path, sizeof(path), "%s/set.keys.settings", dir);
+		CHECK(unlink(path) == 0);
+	}
+	CHECK(bgpd_store_load(&a, "set.keys") == 0 && a.count == 3);
+	CHECK(a.setting_count == 0 && bgpd_store_autoconnect(&a, mouse));
+
+	/* Settings that cannot be read do not cost the keys. */
+	spill("set.keys.settings", garbage, sizeof(garbage));
+	CHECK(bgpd_store_load(&a, "set.keys") == 0 && a.count == 3);
+	CHECK(a.setting_count == 0 && bgpd_store_autoconnect(&a, mouse));
+	CHECK(bgpd_store_set_autoconnect(&a, mouse, false) == 0);
+	CHECK(bgpd_store_load(&a, "set.keys") == 0 && a.count == 3);
+	CHECK(!bgpd_store_autoconnect(&a, mouse));
+
+	/*
+	 * The settings of a device without key and the repeated ones are
+	 * dropped; the flags this version does not know are kept.
+	 */
+	file[11] = 9;
+	file[11 + 6] = BGPD_ADDR_LE_PUBLIC;
+	file[11 + 7] = BGPD_SETTING_MANUAL;
+	memcpy(file + 11 + 8, keyboard, BGPD_ADDR_SIZE);
+	file[11 + 8 + 7] = 0x80;
+	memcpy(file + 11 + 16, keyboard, BGPD_ADDR_SIZE);
+	file[11 + 16 + 7] = BGPD_SETTING_MANUAL;
+	spill("set.keys.settings", file, sizeof(file));
+	CHECK(bgpd_store_load(&a, "set.keys") == 0 && a.count == 3);
+	CHECK(a.setting_count == 1 && bgpd_store_autoconnect(&a, mouse));
+	CHECK(bgpd_store_autoconnect(&a, keyboard));
+	CHECK(bgpd_store_set_autoconnect(&a, keyboard, false) == 0);
+	CHECK(bgpd_store_set_autoconnect(&a, keyboard, true) == 0);
+	CHECK(slurp("set.keys.settings", data, sizeof(data)) == 11 + 8);
+	CHECK(data[9] == 1 && data[11] == 6 && data[11 + 7] == 0x80);
+
+	/* A truncated file is not read at all. */
+	spill("set.keys.settings", file, sizeof(file) - 1);
+	CHECK(bgpd_store_load(&a, "set.keys") == 0 && a.count == 3);
+	CHECK(a.setting_count == 0);
+	bgpd_store_close(&a);
+}
+
 static void cleanup(const char *root)
 {
 	char path[300];
 	const char *files[] = {"nested/keys/ctl.keys", "nested/keys/bad.keys",
+			       "nested/keys/set.keys",
+			       "nested/keys/set.keys.settings",
 			       "nested/keys/.lock"};
 	const char *dirs[] = {"nested/keys", "nested", ""};
 
@@ -165,6 +318,8 @@ int main(void)
 	test_lock();
 	test_invalid();
 	test_forget();
+	test_settings();
+	test_settings_compatibility();
 	test_corrupt_and_permissions();
 	cleanup(template);
 	if (failures) {
