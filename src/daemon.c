@@ -310,6 +310,8 @@ static void handle(void *context, const struct bgpd_ipc_command *command)
 		snprintf(m->status, sizeof(m->status), "Playback lead: %u ms",
 			 daemon->lead_ms);
 		break;
+	default: /* a command of the protocol the daemon does not act on */
+		break;
 	}
 }
 
