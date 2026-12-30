@@ -51,12 +51,7 @@ LIB_OBJ := $(CORE:%=$(BUILD)/%.o)
 LIB     := $(BUILD)/libbgpd.a
 TESTS   := $(patsubst tests/%.c,$(BUILD)/%,$(wildcard tests/test_*.c))
 
-.PHONY: help all test format format-check lint clean install uninstall
-
-.DEFAULT_GOAL := all
-
-help: ## List the make targets
-	@awk -F':.*## ' '/^[a-z][a-z-]*:.*## /{printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+.PHONY: all help test format format-check lint clean install uninstall
 
 all: $(BUILD)/bluetooth $(BUILD)/bluetooth-daemon $(BUILD)/$(PLUGIN) ## Build everything
 
@@ -149,3 +144,6 @@ endif
 
 clean: ## Remove the build directory
 	rm -rf $(BUILD)
+
+help: ## List the make targets
+	@awk -F':.*## ' '/^[a-z][a-z-]*:.*## /{printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
