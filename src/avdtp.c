@@ -132,6 +132,7 @@ void bgpd_avdtp_init(struct bgpd_avdtp *a)
 	a->sig = a->media = -1;
 	a->open_channel = open_l2cap;
 	a->mtu = BGPD_AVDTP_DEFAULT_MTU;
+	a->codecs = BGPD_AVDTP_CODEC_BIT(BGPD_AVDTP_SBC);
 }
 
 bool bgpd_avdtp_active(const struct bgpd_avdtp *a)
@@ -194,22 +195,8 @@ static int send_signal(struct bgpd_avdtp *a, uint8_t signal,
 	return 0;
 }
 
-/* Where the sink can be asked about its next endpoint, or gives up. */
-static void ask_capabilities(struct bgpd_avdtp *a)
-{
-	uint8_t seid;
-
-	if (a->sep_next >= a->sep_count) {
-		fail(a, "The device has no usable SBC audio endpoint");
-		return;
-	}
-	seid = (uint8_t)(a->seps[a->sep_next] << 2U);
-	a->state = BGPD_AVDTP_CAPABILITIES;
-	send_signal(a, SIG_GET_CAPABILITIES, &seid, 1);
-}
-
 /* Chooses the best SBC configuration the sink supports. */
-static bool choose(struct bgpd_avdtp *a, const uint8_t info[4])
+static bool choose_sbc(struct bgpd_avdtp *a, const uint8_t info[4])
 {
 	unsigned int min = info[2], max = info[3];
 
@@ -238,33 +225,115 @@ static bool choose(struct bgpd_avdtp *a, const uint8_t info[4])
 	return true;
 }
 
-static void configure(struct bgpd_avdtp *a)
+/* The SBC codec capability to configure; returns its size. */
+static size_t configure_sbc(struct bgpd_avdtp *a, uint8_t *out)
+{
+	out[0] = (uint8_t)(MEDIA_AUDIO << 4U);
+	out[1] = CODEC_SBC;
+	out[2] =
+	    (uint8_t)((a->sbc.rate == 44100 ? SBC_RATE_44100 : SBC_RATE_48000) |
+		      a->sbc.channel_mode);
+	out[3] = (uint8_t)(SBC_BLOCKS_16 | SBC_SUBBANDS_8 |
+			   (a->sbc.loudness ? SBC_LOUDNESS : SBC_SNR));
+	out[4] = a->sbc.bitpool;
+	out[5] = a->sbc.bitpool;
+	memcpy(a->sbc.info, out + 2, sizeof(a->sbc.info));
+	return 6;
+}
+
+static bool encodes(const struct bgpd_avdtp *a, unsigned int codec)
+{
+	return (a->codecs & BGPD_AVDTP_CODEC_BIT(codec)) != 0;
+}
+
+/*
+ * Takes note of a media codec capability (media type, codec type, codec
+ * information) of the endpoint being asked, when the caller encodes that
+ * codec, no endpoint offered it yet and a configuration suits both sides.
+ */
+static void note_offer(struct bgpd_avdtp *a, const uint8_t *cap, size_t length)
+{
+	uint8_t seid = a->seps[a->sep_next];
+
+	if (length < 2 || (cap[0] >> 4U) != MEDIA_AUDIO)
+		return;
+	if (cap[1] == CODEC_SBC && length == 6 && encodes(a, BGPD_AVDTP_SBC) &&
+	    a->offers[BGPD_AVDTP_SBC] == 0 && choose_sbc(a, cap + 2))
+		a->offers[BGPD_AVDTP_SBC] = seid;
+}
+
+/* The preferred codec among those the endpoints offered, or -1. */
+static int best_offer(const struct bgpd_avdtp *a)
+{
+	for (int codec = BGPD_AVDTP_CODECS - 1; codec >= 0; codec--) {
+		if (a->offers[codec] != 0)
+			return codec;
+	}
+	return -1;
+}
+
+/* True when no other endpoint could offer a codec preferred to the best. */
+static bool settled(const struct bgpd_avdtp *a)
+{
+	int best = best_offer(a);
+
+	if (best < 0)
+		return false;
+	for (unsigned int codec = (unsigned int)best + 1U;
+	     codec < BGPD_AVDTP_CODECS; codec++) {
+		if (encodes(a, codec))
+			return false;
+	}
+	return true;
+}
+
+/* Configures the endpoint of the best offer; false when there is none. */
+static bool configure(struct bgpd_avdtp *a)
 {
 	uint8_t payload[2 + 2 + 2 + 6];
+	int best = best_offer(a);
+	size_t size = 0;
 
+	switch (best) {
+	case BGPD_AVDTP_SBC:
+		a->codec = BGPD_AVDTP_SBC;
+		size = configure_sbc(a, payload + 6);
+		break;
+	default:
+		return false;
+	}
+	a->seid = a->offers[a->codec];
 	payload[0] = (uint8_t)(a->seid << 2U);
 	payload[1] = (uint8_t)(1U << 2U); /* our endpoint */
 	payload[2] = CAP_MEDIA_TRANSPORT;
 	payload[3] = 0;
 	payload[4] = CAP_MEDIA_CODEC;
-	payload[5] = 6;
-	payload[6] = (uint8_t)(MEDIA_AUDIO << 4U);
-	payload[7] = CODEC_SBC;
-	payload[8] =
-	    (uint8_t)((a->sbc.rate == 44100 ? SBC_RATE_44100 : SBC_RATE_48000) |
-		      a->sbc.channel_mode);
-	payload[9] = (uint8_t)(SBC_BLOCKS_16 | SBC_SUBBANDS_8 |
-			       (a->sbc.loudness ? SBC_LOUDNESS : SBC_SNR));
-	payload[10] = a->sbc.bitpool;
-	payload[11] = a->sbc.bitpool;
-	memcpy(a->sbc.info, payload + 8, sizeof(a->sbc.info));
+	payload[5] = (uint8_t)size;
 	a->state = BGPD_AVDTP_CONFIGURE;
-	send_signal(a, SIG_SET_CONFIGURATION, payload, sizeof(payload));
+	send_signal(a, SIG_SET_CONFIGURATION, payload, 6 + size);
+	return true;
+}
+
+/* Where the sink can be asked about its next endpoint, or gives up. */
+static void ask_capabilities(struct bgpd_avdtp *a)
+{
+	uint8_t seid;
+
+	if (a->sep_next >= a->sep_count) {
+		/* Every endpoint was asked: the best offer is the stream. */
+		if (!configure(a))
+			fail(a, "The device has no usable SBC audio endpoint");
+		return;
+	}
+	seid = (uint8_t)(a->seps[a->sep_next] << 2U);
+	a->state = BGPD_AVDTP_CAPABILITIES;
+	send_signal(a, SIG_GET_CAPABILITIES, &seid, 1);
 }
 
 static void on_discover(struct bgpd_avdtp *a, const uint8_t *p, size_t size)
 {
 	a->sep_count = a->sep_next = 0;
+	memset(a->offers, 0, sizeof(a->offers));
 	for (; size >= 2 && a->sep_count < BGPD_AVDTP_MAX_SEPS;
 	     p += 2, size -= 2) {
 		bool in_use = (p[0] & 0x02U) != 0;
@@ -282,15 +351,15 @@ static void on_capabilities(struct bgpd_avdtp *a, const uint8_t *p, size_t size)
 	while (size >= 2 && size >= 2 + (size_t)p[1]) {
 		size_t length = p[1];
 
-		if (p[0] == CAP_MEDIA_CODEC && length == 6 &&
-		    (p[2] >> 4U) == MEDIA_AUDIO && p[3] == CODEC_SBC &&
-		    choose(a, p + 4)) {
-			a->seid = a->seps[a->sep_next];
-			configure(a);
-			return;
-		}
+		if (p[0] == CAP_MEDIA_CODEC)
+			note_offer(a, p + 2, length);
 		p += 2 + length;
 		size -= 2 + length;
+	}
+	/* The other endpoints are only asked for a codec preferred to these. */
+	if (settled(a)) {
+		configure(a);
+		return;
 	}
 	a->sep_next++;
 	ask_capabilities(a);
