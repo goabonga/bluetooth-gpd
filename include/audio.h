@@ -11,7 +11,9 @@
  * by bgpd_audio_attach() (the ALSA plugin, see streams.h for how it gets
  * here): signed 16-bit little-endian stereo PCM at the rate of the stream,
  * taken at the speed of the stream, so that a client that writes too fast
- * waits.
+ * waits. A stream the device suspended itself is left suspended, its client
+ * waiting, until the device starts it again or bgpd_audio_resume() is
+ * called.
  */
 #ifndef BGPD_AUDIO_H
 #define BGPD_AUDIO_H
@@ -72,6 +74,12 @@ int bgpd_audio_connect(struct bgpd_audio *audio,
  * connection is ready, and the tone is queued until then.
  */
 int bgpd_audio_tone(struct bgpd_audio *audio, unsigned int milliseconds);
+
+/*
+ * Lets a stream the device suspended start again: it does as soon as there
+ * is audio to play, from where it stopped.
+ */
+void bgpd_audio_resume(struct bgpd_audio *audio);
 
 /* Advances the connection and sends the audio that is due. */
 void bgpd_audio_poll(struct bgpd_audio *audio);

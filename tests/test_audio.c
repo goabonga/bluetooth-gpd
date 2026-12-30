@@ -303,6 +303,136 @@ static void test_attach(void)
 	close(sink_media);
 }
 
+/* A command of the headset about our endpoint; true when it is accepted. */
+static bool sink_command(uint8_t signal)
+{
+	const uint8_t out[3] = {0x10, signal, 0x04};
+	uint8_t reply[8];
+
+	CHECK(write(sink_sig, out, sizeof(out)) == (ssize_t)sizeof(out));
+	bgpd_audio_poll(&audio);
+	return read(sink_sig, reply, sizeof(reply)) == 2 && reply[0] == 0x12 &&
+	       reply[1] == signal;
+}
+
+/* Polls for a while; returns the frames the headset received. */
+static unsigned int run(sbc_t *decoder, unsigned int milliseconds)
+{
+	unsigned int frames = 0, crossings = 0;
+	int peak = 0;
+	uint64_t start = now_ms();
+
+	while (now_ms() - start < milliseconds) {
+		bgpd_audio_poll(&audio);
+		accept_pending();
+		frames += decode_media(decoder, &crossings, &peak);
+		usleep(2000);
+	}
+	return frames;
+}
+
+/* The headset suspends the stream of a client, which then waits. */
+static void test_sink_suspend(void)
+{
+	static const uint8_t endpoints[] = {0x08, 0x08};
+	static const uint8_t caps[] = {1, 0, 7, 6, 0, 0, 0x3f, 0xff, 2, 64};
+	static int16_t pcm[2 * 4410]; /* 100 ms of silence */
+	int sig[2], media[2], pair[2];
+	uint8_t rate[4], pdu[8];
+	unsigned int frames, crossings = 0;
+	int peak = 0;
+	sbc_t decoder;
+
+	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sig) == 0);
+	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, media) ==
+	      0);
+	channels[0] = sig[0];
+	channels[1] = media[0];
+	sink_sig = sig[1];
+	sink_media = media[1];
+	next_channel = 0;
+	bgpd_audio_init(&audio);
+	audio.avdtp.open_channel = open_channel;
+	audio.avrcp.open_channel = open_avrcp_none;
+	CHECK(bgpd_audio_connect(&audio, headset, "Headset") == 0);
+	bgpd_audio_poll(&audio);
+	serve_command(endpoints, sizeof(endpoints));
+	serve_command(caps, sizeof(caps));
+	serve_command(NULL, 0);
+	serve_command(NULL, 0);
+	bgpd_audio_poll(&audio);
+	CHECK(audio.avdtp.state == BGPD_AVDTP_READY);
+	CHECK(sbc_init(&decoder, 0) == 0);
+	decoder.endian = SBC_LE;
+
+	CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, pair) == 0);
+	CHECK(bgpd_audio_attach(&audio, pair[0]) == 0);
+	CHECK(read(pair[1], rate, sizeof(rate)) == 4);
+	CHECK(write(pair[1], pcm, sizeof(pcm)) == (ssize_t)sizeof(pcm));
+	CHECK(run(&decoder, 50) > 0);
+	CHECK(bgpd_audio_streaming(&audio));
+
+	/* Suspended by the headset: nothing is sent and nothing is asked. */
+	CHECK(sink_command(0x09));
+	CHECK(audio.avdtp.state == BGPD_AVDTP_READY);
+	CHECK(strstr(audio.status, "suspended the audio") != NULL);
+	decode_media(&decoder, &crossings, &peak);
+	for (int block = 0; block < 4; block++)
+		CHECK(write(pair[1], pcm, sizeof(pcm)) == (ssize_t)sizeof(pcm));
+	for (int i = 0; i < 75; i++) {
+		bgpd_audio_poll(&audio);
+		CHECK(read(sink_sig, pdu, sizeof(pdu)) < 0);
+		CHECK(decode_media(&decoder, &crossings, &peak) == 0);
+		usleep(2000);
+	}
+	CHECK(audio.avdtp.state == BGPD_AVDTP_READY);
+	/* The audio of the client is kept: more than 400 ms, 137 frames. */
+	CHECK(audio.client >= 0 && audio.ring_used > 4 * sizeof(pcm));
+
+	/* Resumed: the stream starts and plays it, without a burst. */
+	bgpd_audio_resume(&audio);
+	bgpd_audio_poll(&audio);
+	CHECK(audio.avdtp.state == BGPD_AVDTP_STARTING);
+	serve_command(NULL, 0);
+	CHECK(bgpd_audio_streaming(&audio));
+	bgpd_audio_poll(&audio);
+	frames = decode_media(&decoder, &crossings, &peak);
+	CHECK(frames > 0 && frames < 60);
+	frames += run(&decoder, 100);
+	CHECK(frames > 30 && frames < 100);
+
+	/* The headset can start the stream it suspended itself. */
+	CHECK(sink_command(0x09));
+	decode_media(&decoder, &crossings, &peak);
+	CHECK(run(&decoder, 50) == 0);
+	CHECK(audio.avdtp.state == BGPD_AVDTP_READY);
+	CHECK(sink_command(0x07));
+	CHECK(bgpd_audio_streaming(&audio));
+	bgpd_audio_poll(&audio);
+	frames = decode_media(&decoder, &crossings, &peak);
+	CHECK(frames > 0 && frames < 60);
+
+	/*
+	 * The client leaves a suspended stream: its audio is dropped, and
+	 * the stream does not start for it once resumed.
+	 */
+	CHECK(sink_command(0x09));
+	CHECK(audio.ring_used > 0);
+	close(pair[1]);
+	bgpd_audio_poll(&audio);
+	bgpd_audio_poll(&audio);
+	CHECK(audio.client < 0 && audio.ring_used == 0);
+	bgpd_audio_resume(&audio);
+	bgpd_audio_poll(&audio);
+	CHECK(audio.avdtp.state == BGPD_AVDTP_READY);
+	CHECK(read(sink_sig, pdu, sizeof(pdu)) < 0);
+
+	sbc_finish(&decoder);
+	bgpd_audio_close(&audio);
+	close(sink_sig);
+	close(sink_media);
+}
+
 int main(void)
 {
 	static const uint8_t endpoints[] = {0x08, 0x08};
@@ -408,6 +538,7 @@ int main(void)
 	}
 	test_hardware_volume();
 	test_attach();
+	test_sink_suspend();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;

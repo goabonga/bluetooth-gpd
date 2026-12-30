@@ -5,9 +5,10 @@
  * avdtp.h - source side of A2DP: AVDTP signaling and media transport.
  *
  * Connects to a Classic audio sink, discovers its endpoints, picks an SBC
- * configuration, opens the media channel and then sends media packets. It
- * is a state machine driven by bgpd_avdtp_poll(): one signaling command is
- * in flight at a time and nothing blocks.
+ * configuration, opens the media channel and then sends media packets. The
+ * sink can start, suspend and close the stream. It is a state machine driven
+ * by bgpd_avdtp_poll(): one signaling command is in flight at a time and
+ * nothing blocks.
  */
 #ifndef BGPD_AVDTP_H
 #define BGPD_AVDTP_H
@@ -56,6 +57,8 @@ struct bgpd_avdtp {
 	uint16_t mtu, seq;
 	uint32_t timestamp, ssrc;
 	uint64_t deadline;
+	/* The sink suspended the stream, which has not been started since. */
+	bool sink_suspended;
 	char status[BGPD_AVDTP_STATUS_SIZE]; /* last message */
 	bool changed;			     /* status was updated */
 	/* Opens a channel to the sink; the Bluetooth one unless a test sets it.
@@ -77,7 +80,11 @@ void bgpd_avdtp_poll(struct bgpd_avdtp *a);
 /* True while the channels are open or opening. */
 bool bgpd_avdtp_active(const struct bgpd_avdtp *a);
 
-/* Asks the sink to start or suspend the stream; the state then follows. */
+/*
+ * Asks the sink to start or suspend the stream; the state then follows. The
+ * sink can do both itself: the state follows too, and sink_suspended tells
+ * a stream it suspended from one that was never started.
+ */
 int bgpd_avdtp_start(struct bgpd_avdtp *a);
 int bgpd_avdtp_suspend(struct bgpd_avdtp *a);
 

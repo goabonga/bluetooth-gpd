@@ -167,6 +167,18 @@ int main(void)
 	exchange(ui);
 	c = press(ui, '+');
 	CHECK(c != NULL && c->value == 100);
+	/* The audio line tells a stream the device suspended. */
+	{
+		char line[128] = "";
+
+		CHECK(mvinnstr(3, 2, line, sizeof(line) - 1) != ERR);
+		CHECK(strstr(line, "Headset connecting 98%") != NULL);
+		mirror->audio[0].state = BGPD_AUDIO_SUSPENDED;
+		bgpd_ui_draw(ui);
+		CHECK(mvinnstr(3, 2, line, sizeof(line) - 1) != ERR);
+		CHECK(strstr(line, "Headset suspended by the device 98%") !=
+		      NULL);
+	}
 	/* With several audio devices the keys act on the selected one. */
 	daemon_state->audio_count = 2;
 	daemon_state->audio[0] = (struct bgpd_audio_info){

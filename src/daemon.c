@@ -77,6 +77,16 @@ static struct bgpd_daemon_audio *open_audio(struct bgpd_daemon *daemon,
 	return NULL;
 }
 
+/*
+ * Lets the stream the device suspended start again, unless its microphone
+ * is in use: that is what devices suspend the stream for.
+ */
+static void resume_audio(struct bgpd_daemon_audio *a)
+{
+	if (a->voice.state == BGPD_VOICE_IDLE)
+		bgpd_audio_resume(&a->audio);
+}
+
 static void close_audio(struct bgpd_daemon_audio *a)
 {
 	bgpd_voice_shutdown(&a->voice);
@@ -198,8 +208,10 @@ static void tone_command(struct bgpd_daemon *daemon,
 	a = find_audio(daemon, d->addr);
 	if (a == NULL)
 		a = open_audio(daemon, d);
-	if (a != NULL)
+	if (a != NULL) {
 		bgpd_audio_tone(&a->audio, TONE_MS);
+		resume_audio(a);
+	}
 }
 
 static void unpair_command(struct bgpd_daemon *daemon,
@@ -324,6 +336,8 @@ static void publish_audio(struct bgpd_daemon *daemon)
 		info->volume = (int)audio->volume;
 		if (audio->avdtp.state == BGPD_AVDTP_STREAMING)
 			info->state = BGPD_AUDIO_STREAMING;
+		else if (audio->avdtp.sink_suspended)
+			info->state = BGPD_AUDIO_SUSPENDED;
 		else if (audio->avdtp.state >= BGPD_AVDTP_READY)
 			info->state = BGPD_AUDIO_READY;
 		else
@@ -357,10 +371,10 @@ static void route_streams(struct bgpd_daemon *daemon)
 
 		if (a == NULL)
 			bgpd_stream_refuse(request.fd);
-		else if (request.kind == BGPD_STREAM_PLAYBACK)
-			bgpd_audio_attach(&a->audio, request.fd);
-		else
+		else if (request.kind != BGPD_STREAM_PLAYBACK)
 			bgpd_voice_attach(&a->voice, request.fd);
+		else if (bgpd_audio_attach(&a->audio, request.fd) == 0)
+			resume_audio(a);
 	}
 }
 
@@ -374,11 +388,15 @@ void bgpd_daemon_poll(struct bgpd_daemon *daemon)
 	route_streams(daemon);
 	for (size_t i = 0; i < BGPD_DAEMON_AUDIOS; i++) {
 		struct bgpd_daemon_audio *a = &daemon->audios[i];
+		bool capturing = a->voice.state != BGPD_VOICE_IDLE;
 
 		if (!a->used)
 			continue;
 		bgpd_audio_poll(&a->audio);
 		bgpd_voice_poll(&a->voice);
+		/* The microphone closed: the playback it held back returns. */
+		if (capturing)
+			resume_audio(a);
 		if (a->audio.changed) {
 			a->audio.changed = false;
 			snprintf(m->status, sizeof(m->status), "%s",

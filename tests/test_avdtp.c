@@ -180,6 +180,115 @@ static void test_stream(void)
 	drop_pairs();
 }
 
+/* A command of the sink about an endpoint, and the answer it gets. */
+static ssize_t command(uint8_t label, uint8_t signal, uint8_t seid,
+		       uint8_t *reply, size_t size)
+{
+	const uint8_t out[3] = {(uint8_t)(label << 4U), signal, seid};
+
+	CHECK(write(sink_sig, out, sizeof(out)) == (ssize_t)sizeof(out));
+	bgpd_avdtp_poll(&a);
+	return read(sink_sig, reply, size);
+}
+
+/* The sink suspends and starts the stream itself. */
+static void test_sink_commands(void)
+{
+	static const uint8_t caps[] = {1, 0, 7, 6, 0, 0, 0x3f, 0xff, 2, 64};
+	static const uint8_t config[] = {0x08, 0x04, 1,	   0,	 7,  6,
+					 0,    0,    0x21, 0x15, 53, 53};
+	const uint8_t seid2 = 0x08, ours = 0x04, bad_state = 0x31;
+	uint8_t frames[40] = {0};
+	uint8_t reply[16];
+
+	connect_pairs();
+	a.open_channel = open_channel;
+	negotiate(caps, sizeof(caps));
+	expect(0x03, config, sizeof(config));
+
+	/* No stream yet: its endpoint cannot be started. */
+	CHECK(command(1, 0x07, ours, reply, sizeof(reply)) == 4);
+	CHECK(reply[0] == 0x13 && reply[1] == 0x07 && reply[2] == ours &&
+	      reply[3] == 0x12);
+	answer(2, NULL, 0);
+	expect(0x06, &seid2, 1);
+	answer(2, NULL, 0);
+	bgpd_avdtp_poll(&a);
+	CHECK(a.state == BGPD_AVDTP_READY);
+
+	/* A stream that is not started cannot be suspended. */
+	CHECK(command(2, 0x09, ours, reply, sizeof(reply)) == 4);
+	CHECK(reply[0] == 0x23 && reply[1] == 0x09 && reply[2] == ours &&
+	      reply[3] == bad_state);
+	CHECK(a.state == BGPD_AVDTP_READY && !a.sink_suspended);
+
+	CHECK(bgpd_avdtp_start(&a) == 0);
+	expect(0x07, &seid2, 1);
+	answer(2, NULL, 0);
+	CHECK(a.state == BGPD_AVDTP_STREAMING);
+
+	/* The sink suspends the stream: nothing is sent to it any more. */
+	CHECK(command(3, 0x09, ours, reply, sizeof(reply)) == 2);
+	CHECK(reply[0] == 0x32 && reply[1] == 0x09);
+	CHECK(a.state == BGPD_AVDTP_READY && a.sink_suspended);
+	CHECK(strstr(a.status, "suspended the audio") != NULL);
+	CHECK(bgpd_avdtp_send(&a, frames, sizeof(frames), 2, 256) == -1);
+
+	/* It starts the stream again. */
+	CHECK(command(4, 0x07, ours, reply, sizeof(reply)) == 2);
+	CHECK(reply[0] == 0x42 && reply[1] == 0x07);
+	CHECK(a.state == BGPD_AVDTP_STREAMING && !a.sink_suspended);
+	CHECK(bgpd_avdtp_send(&a, frames, sizeof(frames), 2, 256) == 0);
+
+	/* A started stream is not started twice; other endpoints are unknown.
+	 */
+	CHECK(command(5, 0x07, ours, reply, sizeof(reply)) == 4);
+	CHECK(reply[0] == 0x53 && reply[1] == 0x07 && reply[2] == ours &&
+	      reply[3] == bad_state);
+	CHECK(command(6, 0x09, 0x08, reply, sizeof(reply)) == 4);
+	CHECK(reply[0] == 0x63 && reply[1] == 0x09 && reply[2] == 0x08 &&
+	      reply[3] == 0x12);
+	CHECK(a.state == BGPD_AVDTP_STREAMING);
+
+	/* The other commands are still not supported. */
+	CHECK(command(7, 0x01, 0, reply, sizeof(reply)) == 2);
+	CHECK(reply[0] == 0x71 && reply[1] == 0x01);
+
+	/* Starting the stream ourselves forgets that the sink suspended it. */
+	CHECK(command(8, 0x09, ours, reply, sizeof(reply)) == 2);
+	CHECK(a.sink_suspended);
+	CHECK(bgpd_avdtp_start(&a) == 0);
+	CHECK(!a.sink_suspended && a.state == BGPD_AVDTP_STARTING);
+	expect(0x07, &seid2, 1);
+
+	/*
+	 * The sink starts it too before it answers: the stream is started,
+	 * and the late refusal of our own request changes nothing.
+	 */
+	{
+		const uint8_t ours_label = pdu[0] & 0xf0U;
+		const uint8_t refusal[4] = {(uint8_t)(ours_label | 3U), 0x07,
+					    seid2, bad_state};
+
+		CHECK(command(9, 0x07, ours, reply, sizeof(reply)) == 2);
+		CHECK(reply[0] == 0x92 && reply[1] == 0x07);
+		CHECK(a.state == BGPD_AVDTP_STREAMING);
+		CHECK(write(sink_sig, refusal, sizeof(refusal)) ==
+		      (ssize_t)sizeof(refusal));
+		bgpd_avdtp_poll(&a);
+		CHECK(a.state == BGPD_AVDTP_STREAMING);
+		CHECK(strstr(a.status, "refused") == NULL);
+	}
+
+	/* Both ends suspend at once: that is not held against the sink. */
+	CHECK(bgpd_avdtp_suspend(&a) == 0);
+	expect(0x09, &seid2, 1);
+	CHECK(command(10, 0x09, ours, reply, sizeof(reply)) == 2);
+	CHECK(reply[0] == 0xa2 && reply[1] == 0x09);
+	CHECK(a.state == BGPD_AVDTP_READY && !a.sink_suspended);
+	drop_pairs();
+}
+
 static void test_no_endpoint(void)
 {
 	static const uint8_t sources[] = {0x04, 0x00};
@@ -255,6 +364,8 @@ int main(void)
 {
 	bgpd_avdtp_init(&a);
 	test_stream();
+	bgpd_avdtp_init(&a);
+	test_sink_commands();
 	bgpd_avdtp_init(&a);
 	test_no_endpoint();
 	bgpd_avdtp_init(&a);

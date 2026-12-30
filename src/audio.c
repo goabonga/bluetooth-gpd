@@ -119,6 +119,11 @@ int bgpd_audio_connect(struct bgpd_audio *audio,
 	return bgpd_avdtp_connect(&audio->avdtp, addr, name);
 }
 
+void bgpd_audio_resume(struct bgpd_audio *audio)
+{
+	audio->avdtp.sink_suspended = false;
+}
+
 int bgpd_audio_tone(struct bgpd_audio *audio, unsigned int milliseconds)
 {
 	if (!bgpd_avdtp_active(&audio->avdtp))
@@ -302,11 +307,21 @@ void bgpd_audio_poll(struct bgpd_audio *audio)
 		audio->ring_head = audio->ring_used = 0;
 		return;
 	}
-	if (a->state == BGPD_AVDTP_READY &&
+	if (a->state == BGPD_AVDTP_READY && !a->sink_suspended &&
 	    (audio->tone_ms > 0 || audio->ring_used > 0))
 		bgpd_avdtp_start(a);
-	if (a->state != BGPD_AVDTP_STREAMING)
+	if (a->state != BGPD_AVDTP_STREAMING) {
+		/*
+		 * A stream the device suspended gets a new encoder, and so a
+		 * new clock, when it starts again: the audio kept meanwhile is
+		 * then played at the speed of the stream, not sent at once.
+		 * That of a client that left is not played later.
+		 */
+		finish_encoder(audio);
+		if (a->sink_suspended && audio->client < 0)
+			audio->ring_head = audio->ring_used = 0;
 		return;
+	}
 	if (!audio->encoding && start_encoder(audio) < 0) {
 		snprintf(audio->status, sizeof(audio->status),
 			 "Cannot set up the SBC encoder");

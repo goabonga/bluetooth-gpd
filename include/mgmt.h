@@ -72,6 +72,7 @@ enum bgpd_audio_state {
 	BGPD_AUDIO_CONNECTING,
 	BGPD_AUDIO_READY,
 	BGPD_AUDIO_STREAMING,
+	BGPD_AUDIO_SUSPENDED, /* by the device */
 };
 
 struct bgpd_audio_info {
