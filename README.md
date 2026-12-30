@@ -26,6 +26,9 @@ user, a udev rule and a modules-load.d file for `/dev/uhid`) under `$(PREFIX)`
 (default `/usr/local`), honouring `DESTDIR`. Without `DESTDIR` it also
 creates the user of the daemon, loads the `uhid` module, applies the udev rule
 and reloads systemd (as root; a step that fails is skipped).
+It also puts configuration for sound servers in
+`$(PREFIX)/share/bluetooth-gpd`, which nothing reads until you copy it (see
+[Sound servers](#sound-servers)).
 `make uninstall` removes the files and reloads udev and systemd.
 
 ## Usage
@@ -175,6 +178,42 @@ rate (4 bytes, little-endian; 0 when there is no headset or the link failed)
 and then the PCM. Calls and the earpiece are
 not handled: the sound still plays through the A2DP stream, and some
 headsets lower its quality or pause it while the voice link is open.
+
+## Sound servers
+
+Browsers and desktop applications play through a sound server, which does not
+list `bluetooth_out` and `bluetooth_in` by itself. `make install` puts
+ready-made configuration in `$(PREFIX)/share/bluetooth-gpd` and enables none
+of it: copy what you use.
+
+For PipeWire, `pipewire/50-bluetooth.conf` creates the sink `bluetooth_out`
+and the source `bluetooth_in` on the two PCMs:
+
+```bash
+mkdir -p ~/.config/pipewire/pipewire.conf.d
+cp /usr/share/bluetooth-gpd/pipewire/50-bluetooth.conf ~/.config/pipewire/pipewire.conf.d/
+systemctl --user restart pipewire
+```
+
+Its limits come from the PCMs, which can only be opened while the audio
+device is connected:
+
+- PipeWire opens both PCMs when it starts, so connect the device first (`c`
+  in the interface). A node whose PCM cannot be opened is left out until
+  PipeWire is restarted.
+- Opening `bluetooth_in` starts the voice link of the headset, and PipeWire
+  waits for it while it starts. Delete the second object from your copy to do
+  without the microphone.
+- Nothing makes the sink the default output: choose it in the sound settings
+  of the desktop.
+- When the device disconnects, the nodes stay listed and fail. They work
+  again once the device is back and PipeWire has closed and reopened the
+  PCM; restarting PipeWire does it in any case.
+
+This was checked with PipeWire 1.6 against a stand-in for the sockets of the
+daemon: the sink plays and the source records at the rate of the device. It
+has not been tried with a real headset, nor under a session manager such as
+WirePlumber.
 
 ## Control protocol
 
