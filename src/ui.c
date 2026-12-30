@@ -17,13 +17,13 @@ static const ctui_table_column columns[COLS_] = {
     [COL_NAME] = {.title = "Name", .width = 0, .flex = 1},
     [COL_ADDRESS] = {.title = "Address", .width = 17},
     [COL_TYPE] = {.title = "Type", .width = 4},
-    [COL_FLAGS] = {.title = "P C S", .width = 5},
+    [COL_FLAGS] = {.title = "P C S A", .width = 7},
     [COL_RSSI] = {.title = "RSSI", .width = 4, .align = CTUI_TABLE_RIGHT},
 };
 
 static const char *const hints =
     "s scan  v visible  p pair  c connect  t tone  +/- volume  [/] lead  "
-    "d disconnect  "
+    "d disconnect  r auto  "
     "x forget  o power  a adapter  Tab filter  Esc cancel  q quit";
 
 static void say(struct bgpd_mgmt *m, const char *text)
@@ -78,6 +78,12 @@ static void refresh_rows(struct bgpd_ui *ui)
 	ctui_table_set_rows(&ui->table, ui->visible);
 }
 
+/* True for a paired HID device the daemon connects by itself. */
+static bool automatic(const struct bgpd_device *d)
+{
+	return d->paired && d->addr[6] != BGPD_ADDR_BREDR && !d->manual;
+}
+
 static const char *cell(void *ctx, size_t row, size_t col)
 {
 	struct bgpd_ui *ui = ctx;
@@ -92,9 +98,9 @@ static const char *cell(void *ctx, size_t row, size_t col)
 	case COL_TYPE:
 		return bgpd_address_type_name(d->addr[6]);
 	case COL_FLAGS:
-		snprintf(ui->cell, sizeof(ui->cell), "%c %c %c",
+		snprintf(ui->cell, sizeof(ui->cell), "%c %c %c %c",
 			 d->paired ? 'P' : '-', d->connected ? 'C' : '-',
-			 d->saved ? 'S' : '-');
+			 d->saved ? 'S' : '-', automatic(d) ? 'A' : '-');
 		return ui->cell;
 	default:
 		if (!d->has_rssi)
@@ -391,6 +397,25 @@ static void disconnect(struct bgpd_ui *ui, struct bgpd_device *d)
 		d->connected = false;
 }
 
+/* Turns the automatic connection of a paired HID device off, or on. */
+static void toggle_automatic(struct bgpd_ui *ui, struct bgpd_device *d)
+{
+	struct bgpd_ipc_command command = {.kind = BGPD_IPC_AUTOCONNECT,
+					   .value = d->manual ? 1 : 0};
+
+	if (ui->client != NULL) {
+		memcpy(command.addr, d->addr, BGPD_ADDR_SIZE);
+		if (bgpd_ipc_send(ui->client, &command) < 0)
+			say(ui->mgmt, "The daemon is not reachable");
+	} else if (!d->paired) {
+		say(ui->mgmt, "Pair the device first");
+	} else if (d->addr[6] == BGPD_ADDR_BREDR) {
+		say(ui->mgmt, "Only input devices are connected automatically");
+	} else {
+		d->manual = !d->manual;
+	}
+}
+
 static void forget(struct bgpd_ui *ui)
 {
 	struct bgpd_device *d =
@@ -493,6 +518,8 @@ bool bgpd_ui_key(struct bgpd_ui *ui, int key)
 			say(m, "DEMO: no audio");
 	} else if (key == 'd')
 		disconnect(ui, d);
+	else if (key == 'r')
+		toggle_automatic(ui, d);
 	else if (key == 'x') {
 		memcpy(ui->forget_addr, d->addr, BGPD_ADDR_SIZE);
 		snprintf(ui->forget_label, sizeof(ui->forget_label),

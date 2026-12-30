@@ -131,6 +131,7 @@ static void test_demo(const char *program)
 	start(program, args);
 	CHECK(seen("Audio headset"));
 	CHECK(seen("DEMO: no hardware access"));
+	CHECK(seen("P C S A"));
 	type("s");
 	CHECK(seen("active"));
 	type("v");
@@ -140,6 +141,8 @@ static void test_demo(const char *program)
 	CHECK(seen("simulated pairing"));
 	type("c");
 	CHECK(seen("connection"));
+	type("r"); /* the fake devices are Classic ones */
+	CHECK(seen("Only input devices"));
 	type("\t");
 	CHECK(seen("Paired"));
 	type("x");

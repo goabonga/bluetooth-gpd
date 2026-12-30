@@ -85,7 +85,8 @@ connects as soon as it runs.
 | t | Play a three second test tone on the selected Classic audio device |
 | + / - | Raise or lower by 5 % the volume of the selected audio device, else of the first one |
 | [ / ] | Shorten or lengthen by 10 ms the playback lead of the audio |
-| d | Disconnect the selected device, which then stays disconnected |
+| d | Disconnect the selected device, which then stays disconnected until `c` or a restart of the daemon |
+| r | Turn the automatic connection of the selected paired BLE input device off, or on again; the choice is saved |
 | x | Forget the device and its pairing, after confirmation |
 | o | Turn the adapter on or off |
 | a | Switch to the next adapter |
@@ -163,7 +164,7 @@ to 6 digits) open a dialog in the interface. A device that starts the pairing
 itself (after `v` made the adapter visible) is asked the same way, as an
 incoming pairing; requests are rejected when no interface is open to answer
 them. Address types are `BR` (Classic), `LE-P` (public LE) and `LE-R` (random LE); the flags are
-P paired, C connected and S key saved.
+P paired, C connected, S key saved and A connected automatically.
 
 ## Headset microphone
 
