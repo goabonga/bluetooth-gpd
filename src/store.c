@@ -40,6 +40,44 @@ static int private_file(int fd)
 	return 0;
 }
 
+/*
+ * Reads the private file name of the directory, at most size bytes.
+ * Returns what was read, or -1 with errno set (ENOENT without the file).
+ */
+static ssize_t read_file(const struct bgpd_store *store, const char *name,
+			 uint8_t *data, size_t size)
+{
+	size_t total = 0;
+	int fd, saved;
+
+	fd = openat(store->dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	if (private_file(fd) < 0) {
+		saved = errno;
+		close(fd);
+		errno = saved;
+		return -1;
+	}
+	while (total < size) {
+		ssize_t n = read(fd, data + total, size - total);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0) {
+			saved = errno;
+			close(fd);
+			errno = saved;
+			return -1;
+		}
+		if (n == 0)
+			break;
+		total += (size_t)n;
+	}
+	close(fd);
+	return (ssize_t)total;
+}
+
 int bgpd_store_default_dir(char *buffer, size_t size)
 {
 	const char *base = getenv("XDG_STATE_HOME");
@@ -296,31 +334,14 @@ static void load_settings(struct bgpd_store *store)
 {
 	uint8_t data[HEADER_SIZE + BGPD_MAX_KEYS * SETTING_SIZE + 1];
 	char name[SETTINGS_NAME_SIZE];
-	size_t total = 0, count;
-	int fd;
+	size_t total, count;
+	ssize_t n;
 
 	settings_name(store, name);
-	fd = openat(store->dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-	if (fd < 0)
+	n = read_file(store, name, data, sizeof(data));
+	if (n < 0)
 		return;
-	if (private_file(fd) < 0) {
-		close(fd);
-		return;
-	}
-	while (total < sizeof(data)) {
-		ssize_t n = read(fd, data + total, sizeof(data) - total);
-
-		if (n < 0 && errno == EINTR)
-			continue;
-		if (n < 0) {
-			close(fd);
-			return;
-		}
-		if (n == 0)
-			break;
-		total += (size_t)n;
-	}
-	close(fd);
+	total = (size_t)n;
 	if (total < HEADER_SIZE ||
 	    memcmp(data, settings_magic, MAGIC_SIZE) != 0)
 		return;
@@ -365,8 +386,8 @@ static bool valid_key(const struct bgpd_key *key)
 int bgpd_store_load(struct bgpd_store *store, const char *file)
 {
 	static uint8_t data[HEADER_SIZE + BGPD_MAX_KEYS * RECORD_SIZE + 1];
-	size_t total = 0, count;
-	int fd;
+	size_t total, count;
+	ssize_t n;
 
 	store->count = 0;
 	store->setting_count = 0;
@@ -376,28 +397,10 @@ int bgpd_store_load(struct bgpd_store *store, const char *file)
 		errno = ENAMETOOLONG;
 		return -1;
 	}
-	fd = openat(store->dirfd, store->file,
-		    O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-	if (fd < 0)
+	n = read_file(store, store->file, data, sizeof(data));
+	if (n < 0)
 		return errno == ENOENT ? 0 : -1;
-	if (private_file(fd) < 0) {
-		close(fd);
-		return -1;
-	}
-	while (total < sizeof(data)) {
-		ssize_t n = read(fd, data + total, sizeof(data) - total);
-
-		if (n < 0 && errno == EINTR)
-			continue;
-		if (n < 0) {
-			close(fd);
-			return -1;
-		}
-		if (n == 0)
-			break;
-		total += (size_t)n;
-	}
-	close(fd);
+	total = (size_t)n;
 	errno = EINVAL;
 	if (total < HEADER_SIZE || memcmp(data, magic, MAGIC_SIZE) != 0)
 		return -1;
