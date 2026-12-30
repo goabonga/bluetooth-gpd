@@ -841,6 +841,30 @@ static void complete(struct bgpd_mgmt *m, uint16_t op, uint8_t code,
 	}
 }
 
+/*
+ * Saves the name of a paired device once it is known by one, so that the
+ * next run does not list it by its address. A short name is the start of
+ * the complete one: it does not replace what is saved.
+ */
+static void remember_name(struct bgpd_mgmt *m, const struct bgpd_device *d)
+{
+	char address[BGPD_ADDR_TEXT];
+	const char *saved;
+
+	if (!d->saved || d->name[0] == '\0')
+		return;
+	bgpd_address_format(d->addr, address);
+	if (strcmp(d->name, address) == 0)
+		return;
+	saved = bgpd_store_name(&m->store, d->addr);
+	if (saved != NULL && strncmp(saved, d->name, strlen(d->name)) == 0)
+		return;
+	if (bgpd_store_set_name(&m->store, d->addr, d->name) < 0) {
+		m->storage_error = true;
+		say(m, "Key storage error: %s", strerror(errno));
+	}
+}
+
 static void on_device_found(struct bgpd_mgmt *m, uint16_t index,
 			    const uint8_t *p, size_t size)
 {
@@ -854,6 +878,7 @@ static void on_device_found(struct bgpd_mgmt *m, uint16_t index,
 	d->rssi = p[7] >= 128 ? (int)p[7] - 256 : (int)p[7];
 	d->has_rssi = p[7] != 127;
 	eir_name(d, p + 14, size - 14);
+	remember_name(m, d);
 	if ((bgpd_get32(p + 8) & 1U) != 0) {
 		uint8_t reply[8];
 
@@ -896,8 +921,10 @@ static void on_key(struct bgpd_mgmt *m, uint8_t kind, const uint8_t *data,
 	}
 	m->storage_error = false;
 	d = bgpd_devices_get(&m->devices, data);
-	if (d != NULL && kind != BGPD_KEY_IRK)
+	if (d != NULL && kind != BGPD_KEY_IRK) {
 		d->paired = d->saved = true;
+		remember_name(m, d);
+	}
 }
 
 static void forget(struct bgpd_mgmt *m, const uint8_t *addr)
@@ -933,6 +960,7 @@ static void on_new_irk(struct bgpd_mgmt *m, const uint8_t *p)
 		snprintf(identity->name, sizeof(identity->name), "%s",
 			 old->name);
 		old->paired = old->saved = false;
+		remember_name(m, identity);
 	}
 	if (m->pairing && m->pair_addr[6] == BGPD_ADDR_LE_RANDOM &&
 	    memcmp(m->pair_addr, p + 1, 6) == 0)
@@ -1067,6 +1095,7 @@ static void on_event(struct bgpd_mgmt *m, uint16_t event, uint16_t index,
 		if (d != NULL) {
 			d->connected = true;
 			eir_name(d, p + 13, size - 13);
+			remember_name(m, d);
 		}
 		break;
 	case EV_DISCONNECTED:
