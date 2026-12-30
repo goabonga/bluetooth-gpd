@@ -53,7 +53,7 @@ TESTS   := $(patsubst tests/%.c,$(BUILD)/%,$(wildcard tests/test_*.c))
 
 .PHONY: all help test format format-check lint clean install uninstall
 
-all: $(BUILD)/bluetooth $(BUILD)/bluetooth-daemon $(BUILD)/$(PLUGIN) ## Build everything
+all: $(BUILD)/bluetooth $(BUILD)/bluetooth-daemon $(BUILD)/$(PLUGIN) ## Build the interface, the daemon and the ALSA plugin (default target).
 
 # The core modules form a static library, shared by every executable.
 $(LIB): $(LIB_OBJ)
@@ -82,7 +82,7 @@ $(CTUI_DIR)/build/libctui.a:
 # -fno-pie -no-pie: on linux-hardened a PIE lands inside the ASan shadow
 # range. Disable the sanitizers with `make test SANITIZE=` where the
 # platform rejects them.
-test: all $(TESTS) ## Build and run the unit tests
+test: all $(TESTS) ## Build and run the unit tests.
 	@for t in $(TESTS); do echo $$t; $$t $(BUILD)/bluetooth || exit 1; done
 
 $(BUILD)/test_%: tests/test_%.c $(CORE_C) $(HEADERS) | $(BUILD)
@@ -99,16 +99,16 @@ $(BUILD)/test_ui_client: tests/test_ui_client.c src/ui.c $(CORE_C) $(HEADERS) $(
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
 		$(LDFLAGS) -o $@ $< src/ui.c $(CORE_C) $(CTUI_LIBS) -lutil $(SBC_LIBS)
 
-format: ## Format the sources with clang-format
+format: ## Format the sources with clang-format.
 	clang-format -i $(SOURCES)
 
-format-check: ## Fail when a source is not formatted
+format-check: ## Check the formatting without modifying files.
 	clang-format --dry-run -Werror $(SOURCES)
 
-lint: $(CTUI_DEP) ## Run clang-tidy on the sources
+lint: $(CTUI_DEP) ## Analyse the sources with clang-tidy.
 	clang-tidy --quiet $(filter %.c,$(SOURCES)) -- -std=c11 -Iinclude $(CPPFLAGS) $(ALSA_CFLAGS) $(CTUI_CFLAGS)
 
-install: all ## Install under PREFIX, honouring DESTDIR
+install: all ## Install under PREFIX, honouring DESTDIR.
 	install -Dm755 $(BUILD)/bluetooth $(DESTDIR)$(PREFIX)/bin/bluetooth
 	install -Dm755 $(BUILD)/bluetooth-daemon $(DESTDIR)$(PREFIX)/bin/bluetooth-daemon
 	install -Dm755 $(BUILD)/$(PLUGIN) $(DESTDIR)$(ALSA_PLUGIN_DIR)/$(PLUGIN)
@@ -129,7 +129,7 @@ ifeq ($(DESTDIR),)
 	-systemctl daemon-reload
 endif
 
-uninstall: ## Remove the files installed under PREFIX
+uninstall: ## Remove the files installed under PREFIX.
 	rm -f $(DESTDIR)$(PREFIX)/bin/bluetooth $(DESTDIR)$(PREFIX)/bin/bluetooth-daemon
 	rm -f $(DESTDIR)$(ALSA_PLUGIN_DIR)/$(PLUGIN)
 	rm -f $(DESTDIR)$(SYSCONFDIR)/alsa/conf.d/99-bluetooth.conf
@@ -142,8 +142,23 @@ ifeq ($(DESTDIR),)
 	-systemctl daemon-reload
 endif
 
-clean: ## Remove the build directory
+clean: ## Remove build artifacts.
 	rm -rf $(BUILD)
 
-help: ## List the make targets
-	@awk -F':.*## ' '/^[a-z][a-z-]*:.*## /{printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+help: ## Show the targets and the build options.
+	@printf 'Usage: make [target] [VARIABLE=value ...]\n\nTargets:\n'
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@printf '\nOptions:\n'
+	@printf '  %-16s %s\n' \
+		'CC' 'C compiler (default: cc).' \
+		'CFLAGS' 'C compiler flags (default: -O2 plus the required C11 flags).' \
+		'CPPFLAGS' 'Preprocessor flags; the libsbc flags are added.' \
+		'LDFLAGS' 'Linker flags.' \
+		'WERROR' 'Flag turning warnings into errors (default: -Werror; empty keeps them warnings).' \
+		'PKG_CONFIG' 'pkg-config executable (default: pkg-config).' \
+		'CTUI_DIR' 'ctui checkout to build against (default: the installed ctui, else ../ctui).' \
+		'PREFIX' 'Installation prefix (default: /usr/local).' \
+		'SYSCONFDIR' 'Configuration directory of the ALSA definitions (default: /etc).' \
+		'ALSA_PLUGIN_DIR' 'Directory of the ALSA plugin (default: PREFIX/lib/alsa-lib).' \
+		'DESTDIR' 'Installation staging directory.' \
+		'SANITIZE' 'Test sanitizers (default: address,undefined; empty disables them).'
