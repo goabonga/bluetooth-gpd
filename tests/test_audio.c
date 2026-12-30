@@ -18,6 +18,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef BGPD_APTX
+#include <freeaptx.h>
+#endif
+
 static int failures;
 
 #define CHECK(cond)                                                            \
@@ -303,6 +307,108 @@ static void test_attach(void)
 	close(sink_media);
 }
 
+#ifdef BGPD_APTX
+/*
+ * A headset with aptX gets the tone in aptX: the media packets hold the
+ * code words alone, which libfreeaptx decodes back to the tone.
+ */
+static void test_aptx(void)
+{
+	static const uint8_t endpoints[] = {0x08, 0x08, 0x0c, 0x08};
+	static const uint8_t caps[] = {1, 0, 7, 6, 0, 0, 0x3f, 0xff, 2, 64};
+	static const uint8_t aptx_caps[] = {1, 0, 7, 9, 0, 0xff, 0x4f,
+					    0, 0, 0, 1, 0, 0x32};
+	struct aptx_context *decoder = aptx_init(0);
+	int sig[2], media[2];
+	uint8_t packet[2048];
+	uint8_t pcm[2048 * 6];
+	unsigned int packets = 0, crossings = 0;
+	size_t bytes = 0, samples = 0;
+	int peak = 0, previous = 0;
+	uint64_t start;
+
+	CHECK(decoder != NULL);
+	if (decoder == NULL)
+		return;
+	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sig) == 0);
+	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, media) ==
+	      0);
+	channels[0] = sig[0];
+	channels[1] = media[0];
+	sink_sig = sig[1];
+	sink_media = media[1];
+	next_channel = 0;
+	bgpd_audio_init(&audio);
+	audio.avdtp.open_channel = open_channel;
+	audio.avrcp.open_channel = open_avrcp_none;
+	CHECK(bgpd_audio_connect(&audio, headset, "Headset") == 0);
+	CHECK(bgpd_audio_tone(&audio, 200) == 0);
+	bgpd_audio_poll(&audio);
+	serve_command(endpoints, sizeof(endpoints)); /* discover */
+	serve_command(caps, sizeof(caps));	     /* SBC endpoint */
+	serve_command(aptx_caps, sizeof(aptx_caps)); /* aptX endpoint */
+	CHECK(audio.avdtp.codec == BGPD_AVDTP_APTX);
+	serve_command(NULL, 0); /* set configuration */
+	serve_command(NULL, 0); /* open */
+	bgpd_audio_poll(&audio);
+	CHECK(audio.avdtp.state == BGPD_AVDTP_STARTING);
+	CHECK(strstr(audio.status, "aptX 44100 Hz") != NULL);
+	serve_command(NULL, 0); /* start */
+	CHECK(bgpd_audio_streaming(&audio));
+
+	start = now_ms();
+	while (bgpd_audio_streaming(&audio) && now_ms() - start < 3000) {
+		ssize_t n;
+
+		bgpd_audio_poll(&audio);
+		while ((n = read(sink_media, packet, sizeof(packet))) > 0) {
+			size_t written = 0;
+
+			/* Whole blocks of code words, that fit the channel. */
+			CHECK(n % 128 == 0 && n <= 672);
+			packets++;
+			bytes += (size_t)n;
+			CHECK(aptx_decode(decoder, packet, (size_t)n, pcm,
+					  sizeof(pcm), &written) == (size_t)n);
+			/* The left channel, as 24-bit samples. */
+			for (size_t i = 0; i + 6 <= written; i += 6) {
+				int s = (int8_t)pcm[i + 2] * 256 + pcm[i + 1];
+
+				samples++;
+				if (samples < 200)
+					continue; /* the decoder settles */
+				if ((s < 0) != (previous < 0))
+					crossings++;
+				previous = s;
+				if (s > peak)
+					peak = s;
+			}
+		}
+		usleep(2000);
+	}
+	/* 200 ms at 44.1 kHz are 69 blocks of 128 samples, a byte each. */
+	CHECK(bytes / 128 >= 68 && bytes / 128 <= 72);
+	CHECK(packets > 1 && packets < bytes / 128);
+	/* The decoder gives the samples back, 90 of them late. */
+	CHECK(samples >= bytes - 92 && samples <= bytes);
+	/* A 440 Hz sine crosses zero 880 times a second. */
+	CHECK(crossings > 150 && crossings < 190);
+	CHECK(peak > 5000 && peak < 7000);
+	CHECK(now_ms() - start >= 100);
+
+	for (int i = 0; i < 100 && audio.avdtp.state != BGPD_AVDTP_READY; i++) {
+		serve_command(NULL, 0); /* suspend */
+		bgpd_audio_poll(&audio);
+	}
+	CHECK(audio.avdtp.state == BGPD_AVDTP_READY);
+	CHECK(audio.aptx == NULL);
+	aptx_finish(decoder);
+	bgpd_audio_close(&audio);
+	close(sink_sig);
+	close(sink_media);
+}
+#endif
+
 int main(void)
 {
 	static const uint8_t endpoints[] = {0x08, 0x08};
@@ -408,6 +514,9 @@ int main(void)
 	}
 	test_hardware_volume();
 	test_attach();
+#ifdef BGPD_APTX
+	test_aptx();
+#endif
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;
