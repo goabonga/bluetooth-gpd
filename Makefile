@@ -1,5 +1,5 @@
-#SPDX - License - Identifier : MIT
-#Copyright(c) 2026 Chris < goabonga @pm.me>
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Chris <goabonga@pm.me>
 
 CC      ?= cc
 CFLAGS  ?= -O2
@@ -9,7 +9,7 @@ CFLAGS  += -std=c11 -Wall -Wextra -Wpedantic $(WERROR) -D_GNU_SOURCE -Iinclude
 PREFIX  ?= /usr/local
 SYSCONFDIR ?= /etc
 PKG_CONFIG ?= pkg-config
-#libsbc encodes the audio sent to Bluetooth headsets and speakers.
+# libsbc encodes the audio sent to Bluetooth headsets and speakers.
 SBC_CFLAGS := $(shell $(PKG_CONFIG) --cflags sbc)
 SBC_LIBS   := $(shell $(PKG_CONFIG) --libs sbc) -lm
 CFLAGS     += $(SBC_CFLAGS)
