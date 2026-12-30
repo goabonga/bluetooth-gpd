@@ -79,6 +79,12 @@ void bgpd_daemon_set_lead(struct bgpd_daemon *daemon,
 			  unsigned int milliseconds);
 
 /*
+ * Reads a playback lead as the command line gives it: a number of
+ * milliseconds from BGPD_LEAD_MIN_MS to BGPD_LEAD_MAX_MS. False otherwise.
+ */
+bool bgpd_daemon_parse_lead(const char *text, unsigned int *milliseconds);
+
+/*
  * Reads the management socket, serves the interfaces, then advances every
  * connection and starts the ones that are due. Nothing blocks.
  */

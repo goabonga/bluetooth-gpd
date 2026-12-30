@@ -15,9 +15,11 @@
 #define USAGE                                                                  \
 	"Usage: bluetooth-daemon [--adapter hci0] [--state-dir DIR] "          \
 	"[--socket PATH] [--audio-socket PATH] [--capture-socket PATH] "       \
-	"[--trace FILE]\n"                                                     \
+	"[--lead MS] [--trace FILE]\n"                                         \
 	"Keeps the paired Bluetooth devices connected through the Linux "      \
-	"kernel and serves the interfaces on a Unix socket.\n"
+	"kernel and serves the interfaces on a Unix socket.\n"                 \
+	"--lead MS sends the audio MS milliseconds ahead of real time, from "  \
+	"10 to 200 (60 when not given): less for a lower latency.\n"
 
 static volatile sig_atomic_t quitting;
 
@@ -69,6 +71,7 @@ int main(int argc, char **argv)
 	char socket_path[108], audio_path[108], capture_path[108];
 	const char *dir = NULL, *trace = NULL, *sock = NULL, *audio_sock = NULL,
 		   *capture_sock = NULL;
+	unsigned int lead;
 	int status = 0;
 
 	if (m == NULL || daemon == NULL) {
@@ -101,6 +104,10 @@ int main(int argc, char **argv)
 			dir = argv[++i];
 		} else if (strcmp(argv[i], "--adapter") == 0 && i + 1 < argc &&
 			   adapter_index(argv[i + 1], &adapter)) {
+			i++;
+		} else if (strcmp(argv[i], "--lead") == 0 && i + 1 < argc &&
+			   bgpd_daemon_parse_lead(argv[i + 1], &lead)) {
+			bgpd_daemon_set_lead(daemon, lead);
 			i++;
 		} else {
 			fprintf(stderr,
