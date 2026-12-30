@@ -30,13 +30,20 @@ struct bgpd_setting {
 	uint8_t addr[BGPD_ADDR_SIZE], flags;
 };
 
+/* The name a paired device was last known by. */
+struct bgpd_saved_name {
+	uint8_t addr[BGPD_ADDR_SIZE];
+	char name[BGPD_NAME_SIZE];
+};
+
 /*
  * Pairing keys of one controller, kept in a private directory (mode 0700,
  * owned by the user, locked while open) in a file named after the
  * controller. The settings of the paired devices are in a second file, the
- * name of the first one followed by ".settings", so that the file of the
- * keys keeps the format every version reads. Every function returns 0, or
- * -1 with errno set.
+ * name of the first one followed by ".settings", and their names in a
+ * third one, followed by ".names", so that the file of the keys keeps the
+ * format every version reads. Every function returns 0, or -1 with errno
+ * set.
  */
 struct bgpd_store {
 	int dirfd, lockfd;
@@ -45,6 +52,8 @@ struct bgpd_store {
 	size_t count;
 	struct bgpd_setting settings[BGPD_MAX_KEYS];
 	size_t setting_count;
+	struct bgpd_saved_name names[BGPD_MAX_KEYS];
+	size_t name_count;
 };
 
 /* $XDG_STATE_HOME/bluetooth, else ~/.local/state/bluetooth. */
@@ -55,12 +64,16 @@ int bgpd_store_open(struct bgpd_store *store, const char *dir);
 
 /*
  * Selects the key file and loads it; a missing file is an empty store. The
- * settings are loaded with it: without their file, or when it cannot be
- * read, the keys are kept and every device has the default settings.
+ * settings and the names are loaded with it: without their file, or when
+ * it cannot be read, the keys are kept, every device has the default
+ * settings and no device has a saved name.
  */
 int bgpd_store_load(struct bgpd_store *store, const char *file);
 
-/* Flags the devices holding a link or long term key as paired and saved. */
+/*
+ * Flags the devices holding a link or long term key as paired and saved,
+ * and gives its saved name to a device still named after its address.
+ */
 void bgpd_store_mark(const struct bgpd_store *store,
 		     struct bgpd_devices *devices);
 
@@ -68,7 +81,8 @@ void bgpd_store_mark(const struct bgpd_store *store,
 int bgpd_store_add(struct bgpd_store *store, uint8_t kind, const uint8_t *data,
 		   size_t length);
 
-/* Drops every key of the device and its settings, and saves the files. */
+/* Drops every key of the device, its settings and its name, and saves the
+ * files. */
 int bgpd_store_forget(struct bgpd_store *store,
 		      const uint8_t addr[BGPD_ADDR_SIZE]);
 
@@ -86,6 +100,18 @@ bool bgpd_store_autoconnect(const struct bgpd_store *store,
  */
 int bgpd_store_set_autoconnect(struct bgpd_store *store,
 			       const uint8_t addr[BGPD_ADDR_SIZE], bool on);
+
+/* The saved name of the device, or NULL when it has none. */
+const char *bgpd_store_name(const struct bgpd_store *store,
+			    const uint8_t addr[BGPD_ADDR_SIZE]);
+
+/*
+ * Saves the name of a paired device, cut to what a device name holds; the
+ * file is only written when the name changes. ENOENT if the device has no
+ * link or long term key, EINVAL for an empty name.
+ */
+int bgpd_store_set_name(struct bgpd_store *store,
+			const uint8_t addr[BGPD_ADDR_SIZE], const char *name);
 
 void bgpd_store_close(struct bgpd_store *store);
 
