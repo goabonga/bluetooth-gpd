@@ -222,6 +222,94 @@ static void test_hardware_volume(void)
 	close(sink_media);
 }
 
+/* Polls once, empties the media channel and gives how far ahead of real time
+ * the audio sent so far reaches, in milliseconds. */
+static long ahead_after_poll(void)
+{
+	uint8_t packet[2048];
+	uint64_t sent;
+
+	bgpd_audio_poll(&audio);
+	accept_pending();
+	while (read(sink_media, packet, sizeof(packet)) > 0)
+		;
+	sent = audio.frames_sent * audio.frame_samples * 1000U /
+	       audio.avdtp.sbc.rate;
+	return (long)sent - (long)(now_ms() - audio.epoch);
+}
+
+/* The audio is sent the playback lead ahead of real time, and a stream
+ * being played follows a new lead. */
+static void test_lead(void)
+{
+	static const uint8_t endpoints[] = {0x08, 0x08};
+	static const uint8_t caps[] = {1, 0, 7, 6, 0, 0, 0x3f, 0xff, 2, 64};
+	int sig[2], media[2];
+	uint64_t frames, start;
+	long ahead = 0;
+
+	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sig) == 0);
+	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, media) ==
+	      0);
+	channels[0] = sig[0];
+	channels[1] = media[0];
+	sink_sig = sig[1];
+	sink_media = media[1];
+	next_channel = 0;
+	bgpd_audio_init(&audio);
+	audio.avdtp.open_channel = open_channel;
+	audio.avrcp.open_channel = open_avrcp_none;
+
+	/* 60 ms unless told otherwise, and always within the bounds. */
+	CHECK(audio.lead_ms == BGPD_LEAD_DEFAULT_MS && audio.lead_ms == 60);
+	bgpd_audio_set_lead(&audio, 0);
+	CHECK(audio.lead_ms == BGPD_LEAD_MIN_MS);
+	bgpd_audio_set_lead(&audio, 100000);
+	CHECK(audio.lead_ms == BGPD_LEAD_MAX_MS);
+	bgpd_audio_set_lead(&audio, 60);
+	CHECK(audio.lead_ms == 60);
+
+	CHECK(bgpd_audio_connect(&audio, headset, "Headset") == 0);
+	CHECK(bgpd_audio_tone(&audio, 2000) == 0);
+	bgpd_audio_poll(&audio);
+	serve_command(endpoints, sizeof(endpoints));
+	serve_command(caps, sizeof(caps));
+	serve_command(NULL, 0);
+	serve_command(NULL, 0);
+	for (int i = 0; i < 100 && !audio.sent_any; i++) {
+		ahead = ahead_after_poll();
+		usleep(2000);
+	}
+	CHECK(audio.sent_any);
+	/* The first packets already reach 60 ms ahead, to the frame. */
+	CHECK(ahead > 60 - 25 && ahead <= 60);
+
+	/* A shorter lead sends nothing until the device has played the
+	 * difference, then keeps 10 ms ahead. */
+	bgpd_audio_set_lead(&audio, 10);
+	frames = audio.frames_sent;
+	ahead_after_poll();
+	CHECK(audio.frames_sent == frames);
+	start = now_ms();
+	while (now_ms() - start < 120) {
+		ahead = ahead_after_poll();
+		usleep(2000);
+	}
+	CHECK(audio.frames_sent > frames);
+	CHECK(ahead > 10 - 25 && ahead <= 10);
+
+	/* A longer lead sends the difference at once. */
+	bgpd_audio_set_lead(&audio, 200);
+	ahead = ahead_after_poll();
+	CHECK(ahead > 200 - 25 && ahead <= 200);
+
+	/* The lead is a setting: it is kept when the device leaves. */
+	bgpd_audio_close(&audio);
+	CHECK(audio.lead_ms == 200);
+	close(sink_sig);
+	close(sink_media);
+}
+
 /* A client whose greeting was read is given to the device. */
 static void test_attach(void)
 {
@@ -408,6 +496,7 @@ int main(void)
 	}
 	test_hardware_volume();
 	test_attach();
+	test_lead();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;

@@ -18,8 +18,6 @@
 #define TONE_HZ 440.0
 #define TONE_AMPLITUDE 6000.0
 #define PI 3.14159265358979323846
-/* Audio is sent this far ahead of real time, to absorb the polling delay. */
-#define LEAD_MS 60U
 #define MAX_FRAMES_PER_PACKET 15U
 #define CHANNELS 2U
 
@@ -36,6 +34,7 @@ void bgpd_audio_init(struct bgpd_audio *audio)
 	memset(audio, 0, sizeof(*audio));
 	audio->client = -1;
 	audio->volume = 100;
+	audio->lead_ms = BGPD_LEAD_DEFAULT_MS;
 	bgpd_avdtp_init(&audio->avdtp);
 	bgpd_avrcp_init(&audio->avrcp);
 }
@@ -180,6 +179,13 @@ void bgpd_audio_set_volume(struct bgpd_audio *audio, unsigned int percent)
 		bgpd_avrcp_set_volume(&audio->avrcp, audio->volume);
 }
 
+void bgpd_audio_set_lead(struct bgpd_audio *audio, unsigned int milliseconds)
+{
+	audio->lead_ms = milliseconds < BGPD_LEAD_MIN_MS   ? BGPD_LEAD_MIN_MS
+			 : milliseconds > BGPD_LEAD_MAX_MS ? BGPD_LEAD_MAX_MS
+							   : milliseconds;
+}
+
 /* -50 dB at 1 % up to 0 dB at 100 %, silence at 0. */
 static double gain(unsigned int percent)
 {
@@ -226,7 +232,7 @@ static void next_frame(struct bgpd_audio *audio, int16_t *pcm)
 static void stream(struct bgpd_audio *audio)
 {
 	struct bgpd_avdtp *a = &audio->avdtp;
-	uint64_t elapsed = now_ms() - audio->epoch + LEAD_MS;
+	uint64_t elapsed = now_ms() - audio->epoch + audio->lead_ms;
 	uint64_t due = elapsed * a->sbc.rate / 1000U / audio->frame_samples;
 	size_t room = bgpd_avdtp_capacity(a) / audio->frame_size;
 

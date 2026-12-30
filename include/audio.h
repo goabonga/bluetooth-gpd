@@ -20,6 +20,7 @@
 
 #include "avdtp.h"
 #include "avrcp.h"
+#include "mgmt.h"
 
 #define BGPD_AUDIO_RING 131072U
 
@@ -32,6 +33,7 @@ struct bgpd_audio {
 	size_t frame_size; /* bytes of one SBC frame */
 	unsigned int frame_samples; /* samples of each channel in a frame */
 	uint64_t epoch;		    /* clock of the first frame */
+	unsigned int lead_ms;	    /* audio is sent this far ahead of it */
 	uint64_t frames_sent;
 	bool sent_any;	     /* a frame was sent in this stream */
 	unsigned int volume; /* 0 to 100: gain applied before the encoder */
@@ -54,6 +56,17 @@ void bgpd_audio_init(struct bgpd_audio *audio);
  * (AVRCP), else as a gain applied to the audio before it is encoded.
  */
 void bgpd_audio_set_volume(struct bgpd_audio *audio, unsigned int percent);
+
+/*
+ * Sets the playback lead: the audio is sent this far ahead of real time, to
+ * absorb the polling delay, and is heard that much later. The value is kept
+ * within BGPD_LEAD_MIN_MS and BGPD_LEAD_MAX_MS (see mgmt.h) and outlives
+ * the connection. A stream being played follows at once, without a gap or
+ * a repeat: a shorter lead holds the audio back until the device has played
+ * the difference, a longer one sends the difference as soon as there is
+ * audio for it.
+ */
+void bgpd_audio_set_lead(struct bgpd_audio *audio, unsigned int milliseconds);
 
 /*
  * Gives the device a client whose greeting was read (see streams.h): it is
