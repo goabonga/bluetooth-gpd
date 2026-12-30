@@ -105,6 +105,14 @@ static void test_round_trip(void)
 	      b->audio[1].volume == -1);
 	CHECK(strcmp(b->audio[1].name, "Speaker") == 0);
 
+	/* A stream suspended by its device is told apart from a ready one. */
+	a->audio[1].state = BGPD_AUDIO_SUSPENDED;
+	CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
+	CHECK(strstr(snapshot, "\tsuspended\t-1\tSpeaker\n") != NULL);
+	CHECK(bgpd_ipc_apply(b, snapshot) == 0);
+	CHECK(b->audio[1].state == BGPD_AUDIO_SUSPENDED &&
+	      b->audio[0].state == BGPD_AUDIO_STREAMING);
+
 	/* A new snapshot replaces the devices and the audio device. */
 	a->devices.count = 0;
 	a->audio_count = 0;

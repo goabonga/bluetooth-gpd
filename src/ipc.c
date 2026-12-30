@@ -130,7 +130,7 @@ size_t bgpd_ipc_snapshot(const struct bgpd_mgmt *m, char *out, size_t size)
 	}
 	for (size_t i = 0; i < m->audio_count; i++) {
 		static const char *const states[] = {"connecting", "ready",
-						     "streaming"};
+						     "streaming", "suspended"};
 		const struct bgpd_audio_info *info = &m->audio[i];
 		char address[HEX_LENGTH + 1], name[BGPD_NAME_SIZE];
 
@@ -266,13 +266,13 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 			}
 		} else if (strcmp(f[0], "audio") == 0 && n == 5) {
 			static const char *const states[] = {
-			    "connecting", "ready", "streaming"};
+			    "connecting", "ready", "streaming", "suspended"};
 			uint8_t addr[BGPD_ADDR_SIZE];
 			size_t state = 0;
 
-			while (state < 3 && strcmp(f[2], states[state]) != 0)
+			while (state < 4 && strcmp(f[2], states[state]) != 0)
 				state++;
-			if (!unhex(f[1], addr) || state == 3 ||
+			if (!unhex(f[1], addr) || state == 4 ||
 			    !number(f[3], -1, 100, &v[0]))
 				return -1;
 			if (++audios > BGPD_MAX_AUDIO)
