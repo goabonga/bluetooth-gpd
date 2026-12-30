@@ -362,6 +362,68 @@ static void test_unpair_and_disconnect(void)
 	CHECK(!d->paired && !d->saved && m->store.count == 0);
 }
 
+/* Sends a device found event carrying a name of the given EIR type. */
+static void found_named(uint8_t type, const char *name)
+{
+	uint8_t found[14 + 2 + 32] = {0};
+	size_t length = strlen(name);
+
+	memcpy(found, remote, BGPD_ADDR_SIZE);
+	bgpd_put16(found + 12, (uint16_t)(2 + length));
+	found[14] = (uint8_t)(1 + length);
+	found[15] = type;
+	for (size_t i = 0; i < length; i++)
+		found[16 + i] = (uint8_t)name[i];
+	event(0x12, m->index, found, 14 + 2 + length);
+}
+
+static void test_names(void)
+{
+	struct bgpd_device *d = bgpd_devices_get(&m->devices, remote);
+	uint8_t connected[13 + 2 + 6] = {0};
+	uint8_t key[26] = {1};
+	const char *saved;
+
+	CHECK(d != NULL && strcmp(d->name, "Headset") == 0);
+	if (d == NULL)
+		return;
+
+	/* The name of a device that is not paired is not kept. */
+	found_named(9, "Headset");
+	CHECK(m->store.name_count == 0);
+
+	/* It is saved with the key once the device is paired. */
+	memcpy(key + 1, remote, BGPD_ADDR_SIZE);
+	key[1 + 7] = 4;
+	event(0x09, m->index, key, sizeof(key));
+	saved = bgpd_store_name(&m->store, remote);
+	CHECK(saved != NULL && strcmp(saved, "Headset") == 0);
+
+	/* A short name does not replace the complete one, another name does. */
+	found_named(8, "Head");
+	saved = bgpd_store_name(&m->store, remote);
+	CHECK(saved != NULL && strcmp(saved, "Headset") == 0);
+	found_named(9, "Earbuds");
+	saved = bgpd_store_name(&m->store, remote);
+	CHECK(saved != NULL && strcmp(saved, "Earbuds") == 0);
+
+	/* A connection can bring the name too. */
+	memcpy(connected, remote, BGPD_ADDR_SIZE);
+	bgpd_put16(connected + 11, 2 + 6);
+	connected[13] = 1 + 6;
+	connected[14] = 9;
+	memcpy(connected + 15, (const uint8_t[]){66, 117, 100, 115, 32, 50}, 6);
+	event(0x0b, m->index, connected, sizeof(connected));
+	saved = bgpd_store_name(&m->store, remote);
+	CHECK(saved != NULL && strcmp(saved, "Buds 2") == 0);
+	CHECK(m->store.name_count == 1 && !m->storage_error);
+
+	/* Forgetting the device forgets its name. */
+	event(0x16, m->index, remote, sizeof(remote));
+	CHECK(bgpd_store_name(&m->store, remote) == NULL);
+	CHECK(!d->paired && m->store.count == 0);
+}
+
 static void test_pair_while_scanning(void)
 {
 	struct bgpd_device *d = bgpd_devices_get(&m->devices, remote);
@@ -471,6 +533,7 @@ int main(void)
 	test_incoming();
 	test_cancel_and_failure();
 	test_unpair_and_disconnect();
+	test_names();
 	test_pair_while_scanning();
 	test_failures();
 	bgpd_mgmt_close(m);
@@ -478,6 +541,8 @@ int main(void)
 	test_manager(dir);
 	close(peer);
 	snprintf(file, sizeof(file), "%s/010203040506.keys", dir);
+	unlink(file);
+	snprintf(file, sizeof(file), "%s/010203040506.keys.names", dir);
 	unlink(file);
 	snprintf(file, sizeof(file), "%s/.lock", dir);
 	unlink(file);

@@ -65,7 +65,10 @@ bluetooth [--demo] [--ascii] [--socket PATH]
 replaces the powerline glyphs. The daemon keeps the pairing keys per adapter
 in the directory of `--state-dir` (`$XDG_STATE_HOME/bluetooth` when it is
 not given), private and locked while it runs; the service uses
-`/var/lib/bluetooth`. `BLUETOOTH_RUNTIME_DIR` replaces `/run/bluetooth`
+`/var/lib/bluetooth`. The name of a paired device is saved next to its keys
+(in a `.names` file) when a scan or a connection reports it, so the device
+is listed by its name, not its address, when the daemon starts again.
+`BLUETOOTH_RUNTIME_DIR` replaces `/run/bluetooth`
 for the programs that look for the sockets. Use one Bluetooth manager per
 adapter: loading keys replaces the kernel's key lists. `bluetoothd` receives
 the same authentication requests and refuses them, so pairing fails at once:
