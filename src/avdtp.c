@@ -61,6 +61,10 @@ struct l2cap_options {
 #define MEDIA_AUDIO 0x00U
 #define RTP_HEADER_SIZE 12U
 #define PAYLOAD_TYPE 0x60
+/* Our endpoint, and why a command about it is rejected. */
+#define LOCAL_SEID 1U
+#define ERROR_BAD_ACP_SEID 0x12U
+#define ERROR_BAD_STATE 0x31U
 
 /* SBC codec information, first byte: sampling frequency and channel mode. */
 #define SBC_RATE_48000 0x10U
@@ -155,6 +159,7 @@ void bgpd_avdtp_close(struct bgpd_avdtp *a)
 		close(a->sig);
 	a->sig = a->media = -1;
 	a->state = BGPD_AVDTP_IDLE;
+	a->sink_suspended = false;
 }
 
 static void fail(struct bgpd_avdtp *a, const char *what)
@@ -243,7 +248,7 @@ static void configure(struct bgpd_avdtp *a)
 	uint8_t payload[2 + 2 + 2 + 6];
 
 	payload[0] = (uint8_t)(a->seid << 2U);
-	payload[1] = (uint8_t)(1U << 2U); /* our endpoint */
+	payload[1] = (uint8_t)(LOCAL_SEID << 2U);
 	payload[2] = CAP_MEDIA_TRANSPORT;
 	payload[3] = 0;
 	payload[4] = CAP_MEDIA_CODEC;
@@ -417,21 +422,82 @@ static void on_response(struct bgpd_avdtp *a, bool accepted, const uint8_t *p,
 	}
 }
 
-/* A command of the sink: closing is honoured, the rest is not supported. */
-static void on_command(struct bgpd_avdtp *a, uint8_t label, uint8_t signal)
+static void answer(struct bgpd_avdtp *a, uint8_t label, uint8_t signal,
+		   uint8_t type, const uint8_t *payload, size_t size)
 {
-	uint8_t pdu[2] = {(uint8_t)(label << 4U), signal};
+	uint8_t pdu[4] = {(uint8_t)((unsigned int)(label << 4U) | type),
+			  signal};
 	ssize_t n;
 
-	if (signal == SIG_CLOSE || signal == SIG_ABORT)
-		pdu[0] = (uint8_t)(pdu[0] | MSG_ACCEPT);
-	else
-		pdu[0] = (uint8_t)(pdu[0] | MSG_GENERAL_REJECT);
-	n = write(a->sig, pdu, sizeof(pdu));
+	if (size > sizeof(pdu) - 2)
+		return;
+	if (size > 0)
+		memcpy(pdu + 2, payload, size);
+	n = write(a->sig, pdu, size + 2);
 	(void)n;
-	if (signal == SIG_CLOSE || signal == SIG_ABORT) {
+}
+
+/*
+ * The sink starts or suspends the stream itself. Each endpoint it names
+ * must be ours, with a stream in the state the command applies to; the
+ * reject names the first one that is not, and the error.
+ */
+static void on_stream_command(struct bgpd_avdtp *a, uint8_t label,
+			      uint8_t signal, const uint8_t *p, size_t size)
+{
+	bool start = signal == SIG_START;
+	enum bgpd_avdtp_state from =
+	    start ? BGPD_AVDTP_READY : BGPD_AVDTP_STREAMING;
+	/* Our own request for the same change may be in flight. */
+	enum bgpd_avdtp_state crossed =
+	    start ? BGPD_AVDTP_STARTING : BGPD_AVDTP_SUSPENDING;
+
+	if (size == 0)
+		return; /* no endpoint to answer about */
+	for (size_t i = 0; i < size; i++) {
+		uint8_t reject[2] = {p[i] & 0xfcU, 0};
+
+		if ((unsigned int)p[i] >> 2U != LOCAL_SEID ||
+		    a->state < BGPD_AVDTP_OPEN)
+			reject[1] = ERROR_BAD_ACP_SEID;
+		else if (a->state != from && a->state != crossed)
+			reject[1] = ERROR_BAD_STATE;
+		if (reject[1] != 0) {
+			answer(a, label, signal, MSG_REJECT, reject,
+			       sizeof(reject));
+			return;
+		}
+	}
+	answer(a, label, signal, MSG_ACCEPT, NULL, 0);
+	/* Asked by both ends, the suspension is not only the sink's. */
+	a->sink_suspended = !start && a->state != crossed;
+	if (a->state == crossed)
+		a->signal = 0; /* the answer to our request no longer matters */
+	a->deadline = 0;
+	if (start) {
+		a->state = BGPD_AVDTP_STREAMING;
+		say(a, "Streaming to %s", a->name);
+	} else {
+		a->state = BGPD_AVDTP_READY;
+		say(a, "%s suspended the audio", a->name);
+	}
+}
+
+/*
+ * A command of the sink: starting, suspending and closing are honoured, the
+ * rest is not supported.
+ */
+static void on_command(struct bgpd_avdtp *a, uint8_t label, uint8_t signal,
+		       const uint8_t *p, size_t size)
+{
+	if (signal == SIG_START || signal == SIG_SUSPEND) {
+		on_stream_command(a, label, signal, p, size);
+	} else if (signal == SIG_CLOSE || signal == SIG_ABORT) {
+		answer(a, label, signal, MSG_ACCEPT, NULL, 0);
 		say(a, "%s closed the audio connection", a->name);
 		bgpd_avdtp_close(a);
+	} else {
+		answer(a, label, signal, MSG_GENERAL_REJECT, NULL, 0);
 	}
 }
 
@@ -445,7 +511,7 @@ static void on_pdu(struct bgpd_avdtp *a, const uint8_t *pdu, size_t size)
 	label = pdu[0] >> 4U;
 	signal = pdu[1] & 0x3fU;
 	if (type == MSG_COMMAND) {
-		on_command(a, label, signal);
+		on_command(a, label, signal, pdu + 2, size - 2);
 		return;
 	}
 	if (label != a->label || signal != a->signal)
@@ -510,6 +576,7 @@ int bgpd_avdtp_start(struct bgpd_avdtp *a)
 
 	if (a->state != BGPD_AVDTP_READY)
 		return -1;
+	a->sink_suspended = false;
 	a->state = BGPD_AVDTP_STARTING;
 	return send_signal(a, SIG_START, &seid, 1);
 }
