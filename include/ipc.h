@@ -7,7 +7,9 @@
  * They talk over a Unix stream socket in text lines. The daemon sends a
  * snapshot of its state whenever it changes; the interface sends one
  * command per line. A snapshot is a series of tab-separated records ended
- * by an "end" line, and it replaces the previous one.
+ * by an "end" line, and it replaces the previous one. The "audio" record
+ * of a device is followed by a "battery" record when the device reported
+ * its battery level.
  */
 #ifndef BGPD_IPC_H
 #define BGPD_IPC_H

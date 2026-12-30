@@ -179,6 +179,7 @@ static void test_audio_devices(struct bgpd_ipc_client *client,
 	bgpd_daemon_poll(daemon);
 	CHECK(m->audio[1].battery == 70);
 	command(client, daemon, mirror, BGPD_IPC_TONE, address[1]);
+	CHECK(mirror->audio[0].battery == -1 && mirror->audio[1].battery == 70);
 	CHECK(daemon->audios[1].audio.tone_ms > 0 &&
 	      daemon->audios[0].audio.tone_ms == 0);
 
