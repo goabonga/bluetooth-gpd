@@ -97,6 +97,8 @@ static void test_round_trip(void)
 	CHECK(b->devices.items[0].paired && b->devices.items[0].connected);
 	CHECK(!b->devices.items[0].saved && b->devices.items[0].has_rssi);
 	CHECK(b->devices.items[0].rssi == -60);
+	CHECK(!b->devices.items[0].manual);
+	CHECK(strstr(snapshot, "device\t55443322110001\t13\t-60\t") != NULL);
 	CHECK(b->audio_count == 2);
 	CHECK(b->audio[0].state == BGPD_AUDIO_STREAMING);
 	CHECK(b->audio[0].volume == 35 &&
@@ -106,6 +108,13 @@ static void test_round_trip(void)
 	      b->audio[1].volume == -1);
 	CHECK(strcmp(b->audio[1].name, "Speaker") == 0);
 	CHECK(strstr(snapshot, "\nlead\t40\n") != NULL && b->lead_ms == 40);
+
+	/* A device without automatic connection has one more flag. */
+	a->devices.items[0].manual = true;
+	CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
+	CHECK(strstr(snapshot, "device\t55443322110001\t29\t-60\t") != NULL);
+	CHECK(bgpd_ipc_apply(b, snapshot) == 0 && b->devices.count == 1);
+	CHECK(b->devices.items[0].manual && b->devices.items[0].paired);
 
 	/* A new snapshot replaces the devices and the audio device. */
 	a->devices.count = 0;
@@ -151,6 +160,7 @@ static void test_malformed(void)
 	    "device\t00\t0\t0\tx\n",
 	    "device\t55443322110003\t0\t0\tx\n",
 	    "device\t55443322110001\t0\t900\tx\n",
+	    "device\t55443322110001\t32\t0\tx\n",
 	};
 	char text[256];
 
