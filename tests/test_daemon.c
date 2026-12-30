@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -362,6 +363,168 @@ cleanup:
 	free(m);
 }
 
+/* Asks for the automatic connection of a device to be turned on or off. */
+static void setting(struct bgpd_ipc_client *client, struct bgpd_daemon *daemon,
+		    struct bgpd_mgmt *mirror, const uint8_t *addr, bool on)
+{
+	struct bgpd_ipc_command c = {.kind = BGPD_IPC_AUTOCONNECT,
+				     .value = on ? 1 : 0};
+
+	memcpy(c.addr, addr, BGPD_ADDR_SIZE);
+	CHECK(bgpd_ipc_send(client, &c) == 0);
+	for (int i = 0; i < 5; i++) {
+		usleep(5000);
+		bgpd_daemon_poll(daemon);
+		bgpd_ipc_poll(client, mirror);
+	}
+}
+
+/* True when the daemon tries to connect a device that is not connected. */
+static bool connects(struct bgpd_daemon *daemon, struct bgpd_daemon_slot *slot)
+{
+	bgpd_hog_close(&slot->hog);
+	slot->retry = 0;
+	bgpd_daemon_poll(daemon);
+	return slot->retry > 0;
+}
+
+/* The automatic connection of a HID device is a setting that is saved. */
+static void test_autoconnect(void)
+{
+	struct bgpd_mgmt *m = calloc(1, sizeof(*m));
+	struct bgpd_mgmt *mirror = calloc(1, sizeof(*mirror));
+	struct bgpd_daemon *daemon = calloc(1, sizeof(*daemon));
+	struct bgpd_ipc_client *client = calloc(1, sizeof(*client));
+	char dir[] = "/tmp/bgpd-daemon-auto-XXXXXX";
+	char path[128], state[128], file[160];
+	uint8_t ltk[36] = {1, 2, 3, 4, 5, 6, BGPD_ADDR_LE_PUBLIC, 0, 0, 16};
+	uint8_t link[25] = {2, 2, 3, 4, 5, 6, BGPD_ADDR_BREDR, 4};
+	struct bgpd_daemon_slot *slot;
+	struct bgpd_device *d, *audio;
+
+	if (m == NULL || mirror == NULL || daemon == NULL || client == NULL ||
+	    mkdtemp(dir) == NULL) {
+		CHECK(!"memory");
+		goto cleanup;
+	}
+	snprintf(path, sizeof(path), "%s/bluetooth.sock", dir);
+	snprintf(state, sizeof(state), "%s/state", dir);
+	bgpd_mgmt_init(m, BGPD_NO_INDEX, NULL);
+	bgpd_mgmt_init(mirror, BGPD_NO_INDEX, NULL);
+	bgpd_daemon_init(daemon, m, NULL);
+	CHECK(bgpd_store_open(&m->store, state) == 0);
+	CHECK(bgpd_store_load(&m->store, "t.keys") == 0);
+	CHECK(bgpd_store_add(&m->store, BGPD_KEY_LTK, ltk, sizeof(ltk)) == 0);
+	CHECK(bgpd_store_add(&m->store, BGPD_KEY_LINK, link, sizeof(link)) ==
+	      0);
+	m->ready = true;
+	d = add(m, 1, BGPD_ADDR_LE_PUBLIC, true);
+	audio = add(m, 2, BGPD_ADDR_BREDR, true);
+	add(m, 3, BGPD_ADDR_LE_PUBLIC, false);
+	if (d == NULL || audio == NULL) {
+		CHECK(!"device");
+		goto cleanup;
+	}
+	CHECK(bgpd_daemon_listen(daemon, path) == 0);
+	bgpd_ipc_connect(client, path);
+
+	/* A paired HID device is connected by the daemon, again and again. */
+	bgpd_daemon_poll(daemon);
+	CHECK(used_slots(daemon) == 1);
+	slot = &daemon->slots[0];
+	CHECK(slot->retry > 0 && !d->manual);
+	CHECK(connects(daemon, slot));
+
+	/* The setting is turned off, and the interfaces are told. */
+	command(client, daemon, mirror, BGPD_IPC_DISCONNECT, d->addr);
+	setting(client, daemon, mirror, d->addr, false);
+	CHECK(strstr(mirror->status, "automatic connection off") != NULL);
+	CHECK(!bgpd_store_autoconnect(&m->store, d->addr));
+	CHECK(d->manual && mirror->devices.items[0].manual);
+	CHECK(!mirror->devices.items[1].manual);
+
+	/* A connection that is asked is tried once, and no other is. */
+	slot->retry = 0;
+	command(client, daemon, mirror, BGPD_IPC_CONNECT, d->addr);
+	CHECK(!slot->held && slot->retry > 0 && !slot->asked);
+	CHECK(!connects(daemon, slot));
+
+	/* The setting is the one of HID devices that are paired. */
+	command(client, daemon, mirror, BGPD_IPC_DISCONNECT, d->addr);
+	setting(client, daemon, mirror, audio->addr, false);
+	CHECK(strstr(mirror->status, "Only input devices") != NULL);
+	CHECK(bgpd_store_autoconnect(&m->store, audio->addr));
+	setting(client, daemon, mirror, m->devices.items[2].addr, false);
+	CHECK(strstr(mirror->status, "Pair the device first") != NULL);
+	CHECK(!mirror->devices.items[1].manual);
+	CHECK(!mirror->devices.items[2].manual);
+
+	/* A daemon that starts again finds it as it was left. */
+	bgpd_ipc_client_close(client);
+	bgpd_daemon_close(daemon);
+	bgpd_store_close(&m->store);
+	bgpd_mgmt_init(m, BGPD_NO_INDEX, NULL);
+	bgpd_daemon_init(daemon, m, NULL);
+	CHECK(bgpd_store_open(&m->store, state) == 0);
+	CHECK(bgpd_store_load(&m->store, "t.keys") == 0 && m->store.count == 2);
+	m->ready = true;
+	d = add(m, 1, BGPD_ADDR_LE_PUBLIC, true);
+	if (d == NULL) {
+		CHECK(!"device");
+		goto cleanup;
+	}
+	CHECK(bgpd_daemon_listen(daemon, path) == 0);
+	bgpd_ipc_connect(client, path);
+	bgpd_daemon_poll(daemon);
+	CHECK(used_slots(daemon) == 1 && d->manual);
+	CHECK(slot->retry == 0 && !bgpd_hog_active(&slot->hog));
+
+	/* Turned on, the device is connected again, even after it was
+	 * disconnected on purpose. */
+	command(client, daemon, mirror, BGPD_IPC_DISCONNECT, d->addr);
+	CHECK(slot->held);
+	setting(client, daemon, mirror, d->addr, true);
+	CHECK(bgpd_store_autoconnect(&m->store, d->addr));
+	CHECK(!slot->held && slot->retry > 0);
+	CHECK(!d->manual && !mirror->devices.items[0].manual);
+	CHECK(connects(daemon, slot));
+
+	/* A device that is forgotten no longer shows the setting. */
+	setting(client, daemon, mirror, d->addr, false);
+	CHECK(d->manual);
+	CHECK(bgpd_store_forget(&m->store, d->addr) == 0);
+	d->paired = false;
+	bgpd_daemon_poll(daemon);
+	CHECK(!d->manual && used_slots(daemon) == 0);
+
+	/* A setting that cannot be saved is not applied. */
+	d->paired = true;
+	bgpd_daemon_poll(daemon);
+	command(client, daemon, mirror, BGPD_IPC_DISCONNECT, d->addr);
+	setting(client, daemon, mirror, d->addr, false);
+	CHECK(strstr(mirror->status, "Setting not saved") != NULL);
+	CHECK(!d->manual);
+cleanup:
+	if (client != NULL)
+		bgpd_ipc_client_close(client);
+	if (daemon != NULL)
+		bgpd_daemon_close(daemon);
+	if (m != NULL)
+		bgpd_store_close(&m->store);
+	snprintf(file, sizeof(file), "%s/t.keys", state);
+	unlink(file);
+	snprintf(file, sizeof(file), "%s/t.keys.settings", state);
+	unlink(file);
+	snprintf(file, sizeof(file), "%s/.lock", state);
+	unlink(file);
+	rmdir(state);
+	rmdir(dir);
+	free(client);
+	free(daemon);
+	free(mirror);
+	free(m);
+}
+
 int main(void)
 {
 	struct bgpd_mgmt *m = calloc(1, sizeof(*m));
@@ -442,6 +605,7 @@ int main(void)
 	free(daemon);
 	free(m);
 	test_interface();
+	test_autoconnect();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;
