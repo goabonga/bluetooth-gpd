@@ -2,16 +2,17 @@
 /* Copyright (c) 2026 Chris <goabonga@pm.me> */
 
 /*
- * audio.h - SBC audio streaming to a Bluetooth sink.
+ * audio.h - audio streaming to a Bluetooth sink, in SBC or aptX.
  *
- * Owns an AVDTP connection (see avdtp.h), encodes PCM audio with libsbc
- * and sends it in real time. The stream starts when there is audio to play
- * and is suspended when it ends. The audio is a test tone, played with
- * bgpd_audio_tone() and generated on demand, or the PCM of a client given
- * by bgpd_audio_attach() (the ALSA plugin, see streams.h for how it gets
- * here): signed 16-bit little-endian stereo PCM at the rate of the stream,
- * taken at the speed of the stream, so that a client that writes too fast
- * waits.
+ * Owns an AVDTP connection (see avdtp.h), encodes PCM audio with libsbc,
+ * or with libfreeaptx when the program is built with BGPD_APTX and the
+ * sink has aptX, and sends it in real time. The stream starts when there
+ * is audio to play and is suspended when it ends. The audio is a test
+ * tone, played with bgpd_audio_tone() and generated on demand, or the PCM
+ * of a client given by bgpd_audio_attach() (the ALSA plugin, see streams.h
+ * for how it gets here): signed 16-bit little-endian stereo PCM at the rate of
+ * the stream, taken at the speed of the stream, so that a client that writes
+ * too fast waits.
  */
 #ifndef BGPD_AUDIO_H
 #define BGPD_AUDIO_H
@@ -23,13 +24,16 @@
 
 #define BGPD_AUDIO_RING 131072U
 
+struct aptx_context;
+
 struct bgpd_audio {
 	struct bgpd_avdtp avdtp;
 	struct bgpd_avrcp avrcp; /* hardware volume of the device */
 	sbc_t sbc;
-	bool encoding;	   /* sbc is initialised for the current stream */
-	size_t frame_pcm;  /* bytes of PCM for one SBC frame */
-	size_t frame_size; /* bytes of one SBC frame */
+	struct aptx_context *aptx; /* aptX encoder of the current stream */
+	bool encoding;	   /* an encoder is set up for the current stream */
+	size_t frame_pcm;  /* bytes of PCM for one frame */
+	size_t frame_size; /* bytes of one encoded frame */
 	unsigned int frame_samples; /* samples of each channel in a frame */
 	uint64_t epoch;		    /* clock of the first frame */
 	uint64_t frames_sent;

@@ -15,6 +15,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef BGPD_APTX
+#include <freeaptx.h>
+#endif
+
 #define TONE_HZ 440.0
 #define TONE_AMPLITUDE 6000.0
 #define PI 3.14159265358979323846
@@ -22,6 +26,12 @@
 #define LEAD_MS 60U
 #define MAX_FRAMES_PER_PACKET 15U
 #define CHANNELS 2U
+/*
+ * aptX has no frames: it makes 4 bytes of 4 stereo samples. They are paced
+ * and packed like the SBC frames, by blocks of the size of an SBC frame.
+ */
+#define APTX_SAMPLES 128U
+#define APTX_INPUT ((size_t)APTX_SAMPLES * CHANNELS * 3U)
 
 static uint64_t now_ms(void)
 {
@@ -37,6 +47,9 @@ void bgpd_audio_init(struct bgpd_audio *audio)
 	audio->client = -1;
 	audio->volume = 100;
 	bgpd_avdtp_init(&audio->avdtp);
+#ifdef BGPD_APTX
+	audio->avdtp.codecs |= BGPD_AVDTP_CODEC_BIT(BGPD_AVDTP_APTX);
+#endif
 	bgpd_avrcp_init(&audio->avrcp);
 }
 
@@ -97,6 +110,13 @@ static void read_client(struct bgpd_audio *audio)
 
 static void finish_encoder(struct bgpd_audio *audio)
 {
+#ifdef BGPD_APTX
+	if (audio->aptx != NULL) {
+		aptx_finish(audio->aptx);
+		audio->aptx = NULL;
+		audio->encoding = false;
+	}
+#endif
 	if (audio->encoding)
 		sbc_finish(&audio->sbc);
 	audio->encoding = false;
@@ -144,10 +164,28 @@ static int start_sbc(struct bgpd_audio *audio)
 	return 0;
 }
 
+/* Sets libfreeaptx up; fails when the program is built without it. */
+static int start_aptx(struct bgpd_audio *audio)
+{
+#ifdef BGPD_APTX
+	audio->aptx = aptx_init(0);
+	if (audio->aptx == NULL)
+		return -1;
+	audio->encoding = true;
+	audio->frame_pcm = (size_t)APTX_SAMPLES * CHANNELS * sizeof(int16_t);
+	audio->frame_size = APTX_SAMPLES; /* a byte for each stereo sample */
+	return 0;
+#else
+	(void)audio;
+	return -1;
+#endif
+}
+
 /* Sets the encoder of the codec of the stream up, and the pacing. */
 static int start_encoder(struct bgpd_audio *audio)
 {
-	if (start_sbc(audio) < 0)
+	if ((audio->avdtp.codec == BGPD_AVDTP_APTX ? start_aptx(audio)
+						   : start_sbc(audio)) < 0)
 		return -1;
 	audio->frame_samples =
 	    (unsigned int)(audio->frame_pcm / (CHANNELS * sizeof(int16_t)));
@@ -230,12 +268,38 @@ static void next_frame(struct bgpd_audio *audio, int16_t *pcm)
 	apply_volume(audio, pcm);
 }
 
+#ifdef BGPD_APTX
+/* Encodes one block of PCM, given to libfreeaptx as 24-bit samples. */
+static size_t encode_aptx(struct bgpd_audio *audio, const int16_t *pcm,
+			  uint8_t *out, size_t room)
+{
+	uint8_t input[APTX_INPUT];
+	size_t written = 0;
+
+	for (size_t i = 0; i < (size_t)APTX_SAMPLES * CHANNELS; i++) {
+		uint16_t sample = (uint16_t)pcm[i];
+
+		input[i * 3U] = 0;
+		input[i * 3U + 1U] = (uint8_t)sample;
+		input[i * 3U + 2U] = (uint8_t)(sample >> 8U);
+	}
+	if (aptx_encode(audio->aptx, input, sizeof(input), out, room,
+			&written) != sizeof(input))
+		return 0;
+	return written;
+}
+#endif
+
 /* Encodes one frame of PCM; returns the bytes written, 0 when it failed. */
 static size_t encode_frame(struct bgpd_audio *audio, const int16_t *pcm,
 			   uint8_t *out, size_t room)
 {
 	ssize_t written = 0;
 
+#ifdef BGPD_APTX
+	if (audio->aptx != NULL)
+		return encode_aptx(audio, pcm, out, room);
+#endif
 	if (sbc_encode(&audio->sbc, pcm, audio->frame_pcm, out, room,
 		       &written) < 0 ||
 	    written <= 0)
@@ -330,7 +394,8 @@ void bgpd_audio_poll(struct bgpd_audio *audio)
 		return;
 	if (!audio->encoding && start_encoder(audio) < 0) {
 		snprintf(audio->status, sizeof(audio->status),
-			 "Cannot set up the SBC encoder");
+			 "Cannot set up the %s encoder",
+			 a->codec == BGPD_AVDTP_APTX ? "aptX" : "SBC");
 		audio->changed = true;
 		bgpd_audio_close(audio);
 		return;
