@@ -164,6 +164,27 @@ static void test_audio_devices(struct bgpd_ipc_client *client,
 		CHECK(mirror->audio[0].volume == 100);
 		CHECK(mirror->audio[1].volume == 35);
 	}
+	/* The playback lead is the same for all of them, connected or not,
+	 * and the interfaces are told. */
+	CHECK(mirror->lead_ms == BGPD_LEAD_DEFAULT_MS);
+	{
+		struct bgpd_ipc_command lead = {.kind = BGPD_IPC_LEAD,
+						.value = 20};
+
+		CHECK(bgpd_ipc_send(client, &lead) == 0);
+		for (int i = 0; i < 5; i++) {
+			usleep(5000);
+			bgpd_daemon_poll(daemon);
+			bgpd_ipc_poll(client, mirror);
+		}
+		CHECK(mirror->lead_ms == 20);
+		CHECK(strcmp(mirror->status, "Playback lead: 20 ms") == 0);
+		for (size_t i = 0; i < BGPD_DAEMON_AUDIOS; i++)
+			CHECK(daemon->audios[i].audio.lead_ms == 20);
+		bgpd_daemon_set_lead(daemon, 1000);
+		CHECK(daemon->lead_ms == BGPD_LEAD_MAX_MS);
+		bgpd_daemon_set_lead(daemon, BGPD_LEAD_DEFAULT_MS);
+	}
 	/* Their microphone goes with each of them. */
 	CHECK(memcmp(daemon->audios[0].voice.target, address[0],
 		     BGPD_ADDR_SIZE) == 0);

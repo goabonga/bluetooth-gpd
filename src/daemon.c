@@ -20,6 +20,7 @@ void bgpd_daemon_init(struct bgpd_daemon *daemon, struct bgpd_mgmt *mgmt,
 		bgpd_audio_init(&daemon->audios[i].audio);
 		bgpd_voice_init(&daemon->audios[i].voice);
 	}
+	daemon->lead_ms = daemon->audios[0].audio.lead_ms;
 	bgpd_streams_init(&daemon->streams);
 	daemon->ipc.listener = -1;
 	for (size_t i = 0; i < BGPD_IPC_MAX_CLIENTS; i++)
@@ -42,6 +43,13 @@ int bgpd_daemon_listen_streams(struct bgpd_daemon *daemon,
 }
 
 /* ---- the audio devices ---- */
+
+void bgpd_daemon_set_lead(struct bgpd_daemon *daemon, unsigned int milliseconds)
+{
+	for (size_t i = 0; i < BGPD_DAEMON_AUDIOS; i++)
+		bgpd_audio_set_lead(&daemon->audios[i].audio, milliseconds);
+	daemon->lead_ms = daemon->audios[0].audio.lead_ms;
+}
 
 static struct bgpd_daemon_audio *find_audio(struct bgpd_daemon *daemon,
 					    const uint8_t addr[BGPD_ADDR_SIZE])
@@ -279,6 +287,11 @@ static void handle(void *context, const struct bgpd_ipc_command *command)
 					      (unsigned int)command->value);
 		break;
 	}
+	case BGPD_IPC_LEAD:
+		bgpd_daemon_set_lead(daemon, (unsigned int)command->value);
+		snprintf(m->status, sizeof(m->status), "Playback lead: %u ms",
+			 daemon->lead_ms);
+		break;
 	}
 }
 
@@ -310,6 +323,7 @@ static void publish_audio(struct bgpd_daemon *daemon)
 	struct bgpd_mgmt *m = daemon->mgmt;
 
 	m->audio_count = 0;
+	m->lead_ms = daemon->lead_ms;
 	for (size_t i = 0; i < BGPD_DAEMON_AUDIOS; i++) {
 		const struct bgpd_audio *audio = &daemon->audios[i].audio;
 		struct bgpd_audio_info *info;

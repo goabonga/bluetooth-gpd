@@ -52,6 +52,7 @@ static void fill(struct bgpd_mgmt *m)
 	memcpy(m->audio[1].addr, other_audio, BGPD_ADDR_SIZE);
 	m->audio[1].state = BGPD_AUDIO_READY;
 	m->audio[1].volume = -1;
+	m->lead_ms = 40;
 	snprintf(m->audio[1].name, sizeof(m->audio[1].name), "Speaker");
 	d = bgpd_devices_get(&m->devices, remote);
 	if (d == NULL)
@@ -104,6 +105,7 @@ static void test_round_trip(void)
 	CHECK(b->audio[1].state == BGPD_AUDIO_READY &&
 	      b->audio[1].volume == -1);
 	CHECK(strcmp(b->audio[1].name, "Speaker") == 0);
+	CHECK(strstr(snapshot, "\nlead\t40\n") != NULL && b->lead_ms == 40);
 
 	/* A new snapshot replaces the devices and the audio device. */
 	a->devices.count = 0;
@@ -111,6 +113,12 @@ static void test_round_trip(void)
 	CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
 	CHECK(bgpd_ipc_apply(b, snapshot) == 0 && b->devices.count == 0);
 	CHECK(b->audio_count == 0);
+
+	/* A daemon that does not tell its playback lead leaves it unknown. */
+	a->lead_ms = 0;
+	CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
+	CHECK(strstr(snapshot, "lead") == NULL);
+	CHECK(bgpd_ipc_apply(b, snapshot) == 0 && b->lead_ms == 0);
 
 	/* It does not fit in a small buffer. */
 	fill(a);
@@ -130,6 +138,9 @@ static void test_malformed(void)
 	    "state\t0\t2\t1\t0\t0\t0\t0\nend\n",
 	    "state\t0\t1\t1\t0\t0\t0\nend\n",
 	    "state\t0\t1\t1\t0\t0\t0\t0\nunknown\nend\n",
+	    "state\t0\t1\t1\t0\t0\t0\t0\nlead\t9\nend\n",
+	    "state\t0\t1\t1\t0\t0\t0\t0\nlead\t201\nend\n",
+	    "state\t0\t1\t1\t0\t0\t0\t0\nlead\t20\t1\nend\n",
 	};
 	static const char *const bad_audio[] = {
 	    "audio\t55443322110001\tplaying\t10\tx\n",
@@ -216,6 +227,22 @@ static void test_commands(void)
 	CHECK(bgpd_ipc_parse("volume 42", &out) == -1);
 	CHECK(bgpd_ipc_parse("volume 5544332211000x 42", &out) == -1);
 	CHECK(bgpd_ipc_parse("volume", &out) == -1);
+
+	/* The playback lead is a number of milliseconds within its bounds. */
+	memset(&in, 0, sizeof(in));
+	in.kind = BGPD_IPC_LEAD;
+	in.value = 20;
+	n = bgpd_ipc_format(&in, line, sizeof(line));
+	CHECK(strcmp(line, "lead 20\n") == 0 && n == 8);
+	CHECK(bgpd_ipc_parse("lead 20", &out) == 0);
+	CHECK(out.kind == BGPD_IPC_LEAD && out.value == 20);
+	CHECK(bgpd_ipc_parse("lead 10", &out) == 0 && out.value == 10);
+	CHECK(bgpd_ipc_parse("lead 200", &out) == 0 && out.value == 200);
+	CHECK(bgpd_ipc_parse("lead 9", &out) == -1);
+	CHECK(bgpd_ipc_parse("lead 201", &out) == -1);
+	CHECK(bgpd_ipc_parse("lead -20", &out) == -1);
+	CHECK(bgpd_ipc_parse("lead 20ms", &out) == -1);
+	CHECK(bgpd_ipc_parse("lead", &out) == -1);
 
 	CHECK(bgpd_ipc_parse("", &out) == -1);
 	CHECK(bgpd_ipc_parse("scanning", &out) == -1);
