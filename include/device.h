@@ -24,6 +24,7 @@ struct bgpd_device {
 	char name[BGPD_NAME_SIZE];
 	int rssi;
 	bool has_rssi, paired, saved, connected;
+	bool manual; /* paired, and not connected by the daemon by itself */
 };
 
 struct bgpd_devices {
