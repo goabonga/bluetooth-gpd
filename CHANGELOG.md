@@ -3,6 +3,16 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.3.0] - 2026-12-30
+
+### Added
+
+- **store**: save the automatic connection setting of a device (`0154ebe`)
+- **ipc**: publish the manual connection flag of a device (`453f5b9`)
+- **ipc**: add the autoconnect command (`4e0ef28`)
+- **daemon**: honor the automatic connection setting of a device (`b85440f`)
+- **ui**: toggle the automatic connection of a device with r (`76687fb`)
+
 ## [0.2.0] - 2026-12-30
 
 ### Added
