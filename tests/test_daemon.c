@@ -421,6 +421,23 @@ int main(void)
 		free(text);
 	}
 
+	/* The playback lead of the command line is a number in its bounds. */
+	{
+		unsigned int lead = 0;
+
+		CHECK(daemon->lead_ms == BGPD_LEAD_DEFAULT_MS);
+		CHECK(bgpd_daemon_parse_lead("20", &lead) && lead == 20);
+		CHECK(bgpd_daemon_parse_lead("10", &lead) && lead == 10);
+		CHECK(bgpd_daemon_parse_lead("200", &lead) && lead == 200);
+		CHECK(!bgpd_daemon_parse_lead("9", &lead));
+		CHECK(!bgpd_daemon_parse_lead("201", &lead));
+		CHECK(!bgpd_daemon_parse_lead("", &lead));
+		CHECK(!bgpd_daemon_parse_lead("-20", &lead));
+		CHECK(!bgpd_daemon_parse_lead("20ms", &lead));
+		CHECK(!bgpd_daemon_parse_lead("99999999999999999999", &lead));
+		CHECK(lead == 200);
+	}
+
 	bgpd_daemon_close(daemon);
 	free(daemon);
 	free(m);

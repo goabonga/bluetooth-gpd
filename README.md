@@ -57,7 +57,7 @@ bluetooth
 ```
 
 ```bash
-bluetooth-daemon [--adapter hci0] [--state-dir DIR] [--socket PATH] [--trace FILE]
+bluetooth-daemon [--adapter hci0] [--state-dir DIR] [--socket PATH] [--lead MS] [--trace FILE]
 bluetooth [--demo] [--ascii] [--socket PATH]
 ```
 
@@ -107,6 +107,13 @@ with its own stream, volume and microphone. The volume is set on the
 device when it has an absolute volume (AVRCP), and the buttons of the device
 then update the volume shown; otherwise the daemon applies it before the
 encoding, as a gain from -50 dB at 1 % to silence at 0.
+
+The daemon sends the audio ahead of real time, to absorb its own polling
+delay: this playback lead is 60 ms, and it adds to the delay of the device
+itself. `bluetooth-daemon --lead MS` sets it, from 10 to 200 ms: a short
+lead such as 20 ms brings the sound closer to the picture of a video, at the
+risk of dropouts when the machine is busy. The lead is the same for every
+audio device and is not kept across restarts of the daemon.
 
 ## Playing audio
 

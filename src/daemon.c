@@ -3,7 +3,9 @@
 
 #include "daemon.h"
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define TONE_MS 3000U
@@ -49,6 +51,22 @@ void bgpd_daemon_set_lead(struct bgpd_daemon *daemon, unsigned int milliseconds)
 	for (size_t i = 0; i < BGPD_DAEMON_AUDIOS; i++)
 		bgpd_audio_set_lead(&daemon->audios[i].audio, milliseconds);
 	daemon->lead_ms = daemon->audios[0].audio.lead_ms;
+}
+
+bool bgpd_daemon_parse_lead(const char *text, unsigned int *milliseconds)
+{
+	char *end;
+	unsigned long n;
+
+	if (text[0] < '0' || text[0] > '9')
+		return false;
+	errno = 0;
+	n = strtoul(text, &end, 10);
+	if (errno != 0 || *end != '\0' || n < BGPD_LEAD_MIN_MS ||
+	    n > BGPD_LEAD_MAX_MS)
+		return false;
+	*milliseconds = (unsigned int)n;
+	return true;
 }
 
 static struct bgpd_daemon_audio *find_audio(struct bgpd_daemon *daemon,
