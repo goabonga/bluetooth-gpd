@@ -20,6 +20,10 @@ make
 ./build/bluetooth --version
 ```
 
+`make APTX=1` adds the aptX codec to the audio streams. It is off by
+default and requires [libfreeaptx](https://github.com/regularhunter/libfreeaptx)
+(`libfreeaptx`); run `make clean` first when the option changes.
+
 `make install` installs `bluetooth`, `bluetooth-daemon`, the ALSA plugin, the
 systemd service of the daemon and its support files (a sysusers.d file for its
 user, a udev rule and a modules-load.d file for `/dev/uhid`) under `$(PREFIX)`
@@ -107,6 +111,11 @@ with its own stream, volume and microphone. The volume is set on the
 device when it has an absolute volume (AVRCP), and the buttons of the device
 then update the volume shown; otherwise the daemon applies it before the
 encoding, as a gain from -50 dB at 1 % to silence at 0.
+
+A daemon built with `APTX=1` streams in aptX instead (stereo, 44.1 or
+48 kHz, encoded with libfreeaptx) to a device that has an aptX endpoint; SBC
+stays the codec of the other devices, and of a device that refuses the aptX
+configuration. The "Audio ready" message names the codec of the stream.
 
 ## Playing audio
 
