@@ -2,17 +2,17 @@
 # Copyright (c) 2026 Chris <goabonga@pm.me>
 
 CC      ?= cc
-CFLAGS  ?= -O2
-# Pass WERROR= to build with warnings only (what a package build does).
-WERROR  ?= -Werror
-CFLAGS  += -std=c11 -Wall -Wextra -Wpedantic $(WERROR) -D_GNU_SOURCE -Iinclude
-PREFIX  ?= /usr/local
-SYSCONFDIR ?= /etc
 PKG_CONFIG ?= pkg-config
 # libsbc encodes the audio sent to Bluetooth headsets and speakers.
 SBC_CFLAGS := $(shell $(PKG_CONFIG) --cflags sbc)
 SBC_LIBS   := $(shell $(PKG_CONFIG) --libs sbc) -lm
-CFLAGS     += $(SBC_CFLAGS)
+CPPFLAGS += -D_GNU_SOURCE $(SBC_CFLAGS)
+CFLAGS  ?= -O2
+# Pass WERROR= to build with warnings only (what a package build does).
+WERROR  ?= -Werror
+CFLAGS  += -std=c11 -Wall -Wextra -Wpedantic $(WERROR) -Iinclude
+PREFIX  ?= /usr/local
+SYSCONFDIR ?= /etc
 NCURSES_CFLAGS := $(shell $(PKG_CONFIG) --cflags ncursesw)
 NCURSES_LIBS   := $(shell $(PKG_CONFIG) --libs ncursesw)
 
@@ -71,10 +71,10 @@ $(BUILD)/bluetooth-daemon: $(BUILD)/daemon_main.o $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(BUILD)/daemon_main.o $(LIB) -lutil $(SBC_LIBS)
 
 $(BUILD)/$(PLUGIN): alsa/pcm_bluetooth.c | $(BUILD)
-	$(CC) $(CFLAGS) $(ALSA_CFLAGS) -fPIC -DPIC -shared $(LDFLAGS) -o $@ $< $(ALSA_LIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(ALSA_CFLAGS) -fPIC -DPIC -shared $(LDFLAGS) -o $@ $< $(ALSA_LIBS)
 
 $(BUILD)/%.o: src/%.c $(wildcard include/*.h) | $(BUILD)
-	$(CC) $(CFLAGS) $(CTUI_CFLAGS) -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -c -o $@ $<
 
 $(BUILD):
 	mkdir -p $@
@@ -90,17 +90,17 @@ test: all $(TESTS) ## Build and run the unit tests
 	@for t in $(TESTS); do echo $$t; $$t $(BUILD)/bluetooth || exit 1; done
 
 $(BUILD)/test_%: tests/test_%.c $(CORE_C) $(wildcard include/*.h) | $(BUILD)
-	$(CC) $(CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
+	$(CC) $(CPPFLAGS) $(CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
 		$(LDFLAGS) -o $@ $< $(CORE_C) -lutil $(SBC_LIBS)
 
 # The plugin test loads the plugin in another process, through ALSA.
 $(BUILD)/test_alsa: tests/test_alsa.c $(CORE_C) $(wildcard include/*.h) $(BUILD)/$(PLUGIN) | $(BUILD)
-	$(CC) $(CFLAGS) $(ALSA_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(ALSA_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
 		$(LDFLAGS) -o $@ $< $(CORE_C) $(ALSA_LIBS) -lutil $(SBC_LIBS)
 
 # The interface test links the interface and ctui, and draws on /dev/null.
 $(BUILD)/test_ui_client: tests/test_ui_client.c src/ui.c $(CORE_C) $(wildcard include/*.h) $(CTUI_DEP) | $(BUILD)
-	$(CC) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
 		$(LDFLAGS) -o $@ $< src/ui.c $(CORE_C) $(CTUI_LIBS) -lutil $(SBC_LIBS)
 
 format: ## Format the sources with clang-format
@@ -110,7 +110,7 @@ format-check: ## Fail when a source is not formatted
 	clang-format --dry-run -Werror $(SOURCES)
 
 lint: $(CTUI_DEP) ## Run clang-tidy on the sources
-	clang-tidy --quiet $(filter %.c,$(SOURCES)) -- -std=c11 -D_GNU_SOURCE -Iinclude $(SBC_CFLAGS) $(ALSA_CFLAGS) $(CTUI_CFLAGS)
+	clang-tidy --quiet $(filter %.c,$(SOURCES)) -- -std=c11 -Iinclude $(CPPFLAGS) $(ALSA_CFLAGS) $(CTUI_CFLAGS)
 
 install: all ## Install under PREFIX, honouring DESTDIR
 	install -Dm755 $(BUILD)/bluetooth $(DESTDIR)$(PREFIX)/bin/bluetooth
