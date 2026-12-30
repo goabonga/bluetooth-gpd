@@ -17,9 +17,14 @@
 #define MAGIC_SIZE 9
 #define HEADER_SIZE (MAGIC_SIZE + 2)
 #define RECORD_SIZE (2 + BGPD_KEY_DATA_SIZE)
+#define SETTING_SIZE (BGPD_ADDR_SIZE + 1)
+#define SETTINGS_SUFFIX ".settings"
+#define SETTINGS_NAME_SIZE (BGPD_STORE_FILE_SIZE + sizeof(SETTINGS_SUFFIX))
 
 static const uint8_t magic[MAGIC_SIZE] = {'B', 'G', 'P', 'D', 'K',
 					  'E', 'Y', '1', '\n'};
+static const uint8_t settings_magic[MAGIC_SIZE] = {'B', 'G', 'P', 'D', 'S',
+						   'E', 'T', '1', '\n'};
 
 static int private_file(int fd)
 {
@@ -90,6 +95,7 @@ int bgpd_store_open(struct bgpd_store *store, const char *dir)
 
 	store->dirfd = store->lockfd = -1;
 	store->count = 0;
+	store->setting_count = 0;
 	store->file[0] = '\0';
 	if (dir == NULL || dir[0] == '\0') {
 		errno = EINVAL;
@@ -213,6 +219,128 @@ static int save(struct bgpd_store *store)
 	return replace_file(store, store->file, data, size);
 }
 
+/* True when the device has a key that makes it a paired one. */
+static bool has_key(const struct bgpd_store *store,
+		    const uint8_t addr[BGPD_ADDR_SIZE])
+{
+	for (size_t i = 0; i < store->count; i++)
+		if (store->keys[i].kind != BGPD_KEY_IRK &&
+		    memcmp(store->keys[i].data, addr, BGPD_ADDR_SIZE) == 0)
+			return true;
+	return false;
+}
+
+/* The index of the settings of the device, or setting_count. */
+static size_t find_setting(const struct bgpd_store *store,
+			   const uint8_t addr[BGPD_ADDR_SIZE])
+{
+	size_t i = 0;
+
+	while (i < store->setting_count &&
+	       memcmp(store->settings[i].addr, addr, BGPD_ADDR_SIZE) != 0)
+		i++;
+	return i;
+}
+
+/* Drops the settings that hold no flag: they are the default ones. */
+static void compact_settings(struct bgpd_store *store)
+{
+	for (size_t i = 0; i < store->setting_count;) {
+		if (store->settings[i].flags == 0)
+			store->settings[i] =
+			    store->settings[--store->setting_count];
+		else
+			i++;
+	}
+}
+
+static void settings_name(const struct bgpd_store *store,
+			  char name[SETTINGS_NAME_SIZE])
+{
+	snprintf(name, SETTINGS_NAME_SIZE, "%s%s", store->file,
+		 SETTINGS_SUFFIX);
+}
+
+static int save_settings(struct bgpd_store *store)
+{
+	uint8_t data[HEADER_SIZE + BGPD_MAX_KEYS * SETTING_SIZE];
+	char name[SETTINGS_NAME_SIZE];
+	size_t count = 0;
+
+	if (store->dirfd < 0 || store->file[0] == '\0') {
+		errno = EBADF;
+		return -1;
+	}
+	for (size_t i = 0; i < store->setting_count; i++) {
+		uint8_t *record = data + HEADER_SIZE + count * SETTING_SIZE;
+
+		if (store->settings[i].flags == 0)
+			continue;
+		memcpy(record, store->settings[i].addr, BGPD_ADDR_SIZE);
+		record[BGPD_ADDR_SIZE] = store->settings[i].flags;
+		count++;
+	}
+	memcpy(data, settings_magic, MAGIC_SIZE);
+	put16(data + MAGIC_SIZE, (uint16_t)count);
+	settings_name(store, name);
+	return replace_file(store, name, data,
+			    HEADER_SIZE + count * SETTING_SIZE);
+}
+
+/*
+ * Reads the settings of the devices that have a key. Nothing here can make
+ * the keys unusable: a file that is absent, not private or malformed
+ * leaves every device with the default settings.
+ */
+static void load_settings(struct bgpd_store *store)
+{
+	uint8_t data[HEADER_SIZE + BGPD_MAX_KEYS * SETTING_SIZE + 1];
+	char name[SETTINGS_NAME_SIZE];
+	size_t total = 0, count;
+	int fd;
+
+	settings_name(store, name);
+	fd = openat(store->dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	if (private_file(fd) < 0) {
+		close(fd);
+		return;
+	}
+	while (total < sizeof(data)) {
+		ssize_t n = read(fd, data + total, sizeof(data) - total);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0) {
+			close(fd);
+			return;
+		}
+		if (n == 0)
+			break;
+		total += (size_t)n;
+	}
+	close(fd);
+	if (total < HEADER_SIZE ||
+	    memcmp(data, settings_magic, MAGIC_SIZE) != 0)
+		return;
+	count = get16(data + MAGIC_SIZE);
+	if (count > BGPD_MAX_KEYS ||
+	    total != HEADER_SIZE + count * SETTING_SIZE)
+		return;
+	for (size_t i = 0; i < count; i++) {
+		const uint8_t *r = data + HEADER_SIZE + i * SETTING_SIZE;
+		struct bgpd_setting *s;
+
+		if (r[BGPD_ADDR_SIZE] == 0 || !has_key(store, r) ||
+		    find_setting(store, r) < store->setting_count)
+			continue;
+		s = &store->settings[store->setting_count++];
+		memcpy(s->addr, r, BGPD_ADDR_SIZE);
+		s->flags = r[BGPD_ADDR_SIZE];
+	}
+}
+
 static bool valid_key(const struct bgpd_key *key)
 {
 	const uint8_t *d = key->data;
@@ -241,6 +369,7 @@ int bgpd_store_load(struct bgpd_store *store, const char *file)
 	int fd;
 
 	store->count = 0;
+	store->setting_count = 0;
 	if (snprintf(store->file, sizeof(store->file), "%s", file) >=
 	    (int)sizeof(store->file)) {
 		store->file[0] = '\0';
@@ -284,6 +413,7 @@ int bgpd_store_load(struct bgpd_store *store, const char *file)
 			return -1;
 		store->keys[store->count++] = key;
 	}
+	load_settings(store);
 	return 0;
 }
 
@@ -339,11 +469,66 @@ int bgpd_store_add(struct bgpd_store *store, uint8_t kind, const uint8_t *data,
 int bgpd_store_forget(struct bgpd_store *store,
 		      const uint8_t addr[BGPD_ADDR_SIZE])
 {
+	size_t setting = find_setting(store, addr);
+	int result, saved;
+
 	for (size_t i = 0; i < store->count;) {
 		if (memcmp(store->keys[i].data, addr, BGPD_ADDR_SIZE) == 0)
 			store->keys[i] = store->keys[--store->count];
 		else
 			i++;
 	}
-	return save(store);
+	result = save(store);
+	saved = errno;
+	if (setting < store->setting_count) {
+		store->settings[setting].flags = 0;
+		compact_settings(store);
+		if (save_settings(store) < 0 && result == 0) {
+			result = -1;
+			saved = errno;
+		}
+	}
+	errno = saved;
+	return result;
+}
+
+bool bgpd_store_autoconnect(const struct bgpd_store *store,
+			    const uint8_t addr[BGPD_ADDR_SIZE])
+{
+	size_t i = find_setting(store, addr);
+
+	return i == store->setting_count ||
+	       (store->settings[i].flags & BGPD_SETTING_MANUAL) == 0;
+}
+
+int bgpd_store_set_autoconnect(struct bgpd_store *store,
+			       const uint8_t addr[BGPD_ADDR_SIZE], bool on)
+{
+	size_t i = find_setting(store, addr);
+	struct bgpd_setting *s = &store->settings[i];
+	uint8_t old;
+	int result;
+
+	if (!has_key(store, addr)) {
+		errno = ENOENT;
+		return -1;
+	}
+	if (i == store->setting_count) {
+		if (i == BGPD_MAX_KEYS) {
+			errno = ENOSPC;
+			return -1;
+		}
+		memcpy(s->addr, addr, BGPD_ADDR_SIZE);
+		s->flags = 0;
+		store->setting_count++;
+	}
+	old = s->flags;
+	s->flags = on ? (uint8_t)(old & ~BGPD_SETTING_MANUAL)
+		      : (uint8_t)(old | BGPD_SETTING_MANUAL);
+	result = s->flags == old ? 0 : save_settings(store);
+	/* What is in memory is what the file holds. */
+	if (result < 0)
+		s->flags = old;
+	compact_settings(store);
+	return result;
 }

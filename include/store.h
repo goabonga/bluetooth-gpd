@@ -22,16 +22,29 @@ struct bgpd_key {
 	uint8_t kind, length, data[BGPD_KEY_DATA_SIZE];
 };
 
+/* The daemon does not connect the device by itself. */
+#define BGPD_SETTING_MANUAL 1U
+
+/* What was chosen for a paired device; kept while a flag is set. */
+struct bgpd_setting {
+	uint8_t addr[BGPD_ADDR_SIZE], flags;
+};
+
 /*
  * Pairing keys of one controller, kept in a private directory (mode 0700,
  * owned by the user, locked while open) in a file named after the
- * controller. Every function returns 0, or -1 with errno set.
+ * controller. The settings of the paired devices are in a second file, the
+ * name of the first one followed by ".settings", so that the file of the
+ * keys keeps the format every version reads. Every function returns 0, or
+ * -1 with errno set.
  */
 struct bgpd_store {
 	int dirfd, lockfd;
 	char file[BGPD_STORE_FILE_SIZE];
 	struct bgpd_key keys[BGPD_MAX_KEYS];
 	size_t count;
+	struct bgpd_setting settings[BGPD_MAX_KEYS];
+	size_t setting_count;
 };
 
 /* $XDG_STATE_HOME/bluetooth, else ~/.local/state/bluetooth. */
@@ -40,7 +53,11 @@ int bgpd_store_default_dir(char *buffer, size_t size);
 /* Initialises store, creates dir if needed and locks it. */
 int bgpd_store_open(struct bgpd_store *store, const char *dir);
 
-/* Selects the key file and loads it; a missing file is an empty store. */
+/*
+ * Selects the key file and loads it; a missing file is an empty store. The
+ * settings are loaded with it: without their file, or when it cannot be
+ * read, the keys are kept and every device has the default settings.
+ */
 int bgpd_store_load(struct bgpd_store *store, const char *file);
 
 /* Flags the devices holding a link or long term key as paired and saved. */
@@ -51,9 +68,24 @@ void bgpd_store_mark(const struct bgpd_store *store,
 int bgpd_store_add(struct bgpd_store *store, uint8_t kind, const uint8_t *data,
 		   size_t length);
 
-/* Drops every key of the device and saves the file. */
+/* Drops every key of the device and its settings, and saves the files. */
 int bgpd_store_forget(struct bgpd_store *store,
 		      const uint8_t addr[BGPD_ADDR_SIZE]);
+
+/*
+ * True unless the automatic connection of the device was turned off: it is
+ * on for a device that was never set, such as one paired by an older
+ * version.
+ */
+bool bgpd_store_autoconnect(const struct bgpd_store *store,
+			    const uint8_t addr[BGPD_ADDR_SIZE]);
+
+/*
+ * Turns the automatic connection of a paired device on or off and saves
+ * the settings. ENOENT if the device has no link or long term key.
+ */
+int bgpd_store_set_autoconnect(struct bgpd_store *store,
+			       const uint8_t addr[BGPD_ADDR_SIZE], bool on);
 
 void bgpd_store_close(struct bgpd_store *store);
 
