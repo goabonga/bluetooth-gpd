@@ -254,6 +254,21 @@ static void test_commands(void)
 	CHECK(bgpd_ipc_parse("lead 20ms", &out) == -1);
 	CHECK(bgpd_ipc_parse("lead", &out) == -1);
 
+	memset(&in, 0, sizeof(in));
+	in.kind = BGPD_IPC_AUTOCONNECT;
+	memcpy(in.addr, remote, BGPD_ADDR_SIZE);
+	n = bgpd_ipc_format(&in, line, sizeof(line));
+	CHECK(strcmp(line, "autoconnect 55443322110001 0\n") == 0 && n == 29);
+	CHECK(bgpd_ipc_parse("autoconnect 55443322110001 0", &out) == 0);
+	CHECK(out.kind == BGPD_IPC_AUTOCONNECT && out.value == 0);
+	CHECK(memcmp(out.addr, remote, BGPD_ADDR_SIZE) == 0);
+	CHECK(bgpd_ipc_parse("autoconnect 55443322110001 1", &out) == 0 &&
+	      out.value == 1);
+	CHECK(bgpd_ipc_parse("autoconnect 55443322110001 2", &out) == -1);
+	CHECK(bgpd_ipc_parse("autoconnect 55443322110001", &out) == -1);
+	CHECK(bgpd_ipc_parse("autoconnect 1", &out) == -1);
+	CHECK(bgpd_ipc_parse("autoconnect", &out) == -1);
+
 	CHECK(bgpd_ipc_parse("", &out) == -1);
 	CHECK(bgpd_ipc_parse("scanning", &out) == -1);
 	CHECK(bgpd_ipc_parse("scan now", &out) == -1);

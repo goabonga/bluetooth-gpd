@@ -38,6 +38,7 @@ static const struct {
     {"tone", BGPD_IPC_TONE, true, false, false},
     {"volume", BGPD_IPC_VOLUME, true, false, true},
     {"lead", BGPD_IPC_LEAD, false, false, true},
+    {"autoconnect", BGPD_IPC_AUTOCONNECT, true, false, true},
 };
 
 /* ---- writing ---- */
@@ -377,6 +378,9 @@ int bgpd_ipc_parse(const char *line, struct bgpd_ipc_command *command)
 			text[HEX_LENGTH] = '\0';
 			if (!unhex(text, command->addr) ||
 			    !number(space + 1, 0, 100, &value))
+				return -1;
+			if (commands[i].kind == BGPD_IPC_AUTOCONNECT &&
+			    value > 1)
 				return -1;
 			command->value = (int)value;
 			return 0;
