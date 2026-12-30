@@ -42,6 +42,7 @@ PLUGIN      := libasound_module_pcm_bluetooth.so
 ALSA_PLUGIN_DIR ?= $(PREFIX)/lib/alsa-lib
 SANITIZE ?= address,undefined
 SOURCES := $(wildcard src/*.c alsa/*.c include/*.h tests/*.c)
+HEADERS := $(wildcard include/*.h)
 BUILD   := build
 
 CORE    := device store mgmt hog sdp hfp sco streams voice avdtp avrcp audio ipc ipc_server ipc_client daemon
@@ -73,7 +74,7 @@ $(BUILD)/bluetooth-daemon: $(BUILD)/daemon_main.o $(LIB)
 $(BUILD)/$(PLUGIN): alsa/pcm_bluetooth.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(ALSA_CFLAGS) -fPIC -DPIC -shared $(LDFLAGS) -o $@ $< $(ALSA_LIBS)
 
-$(BUILD)/%.o: src/%.c $(wildcard include/*.h) | $(BUILD)
+$(BUILD)/%.o: src/%.c $(HEADERS) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -c -o $@ $<
 
 $(BUILD):
@@ -89,17 +90,17 @@ $(CTUI_DIR)/build/libctui.a:
 test: all $(TESTS) ## Build and run the unit tests
 	@for t in $(TESTS); do echo $$t; $$t $(BUILD)/bluetooth || exit 1; done
 
-$(BUILD)/test_%: tests/test_%.c $(CORE_C) $(wildcard include/*.h) | $(BUILD)
+$(BUILD)/test_%: tests/test_%.c $(CORE_C) $(HEADERS) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
 		$(LDFLAGS) -o $@ $< $(CORE_C) -lutil $(SBC_LIBS)
 
 # The plugin test loads the plugin in another process, through ALSA.
-$(BUILD)/test_alsa: tests/test_alsa.c $(CORE_C) $(wildcard include/*.h) $(BUILD)/$(PLUGIN) | $(BUILD)
+$(BUILD)/test_alsa: tests/test_alsa.c $(CORE_C) $(HEADERS) $(BUILD)/$(PLUGIN) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(ALSA_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
 		$(LDFLAGS) -o $@ $< $(CORE_C) $(ALSA_LIBS) -lutil $(SBC_LIBS)
 
 # The interface test links the interface and ctui, and draws on /dev/null.
-$(BUILD)/test_ui_client: tests/test_ui_client.c src/ui.c $(CORE_C) $(wildcard include/*.h) $(CTUI_DEP) | $(BUILD)
+$(BUILD)/test_ui_client: tests/test_ui_client.c src/ui.c $(CORE_C) $(HEADERS) $(CTUI_DEP) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(CTUI_CFLAGS) -g -fno-pie -no-pie $(if $(SANITIZE),-fsanitize=$(SANITIZE) -fno-sanitize-recover=all) \
 		$(LDFLAGS) -o $@ $< src/ui.c $(CORE_C) $(CTUI_LIBS) -lutil $(SBC_LIBS)
 
