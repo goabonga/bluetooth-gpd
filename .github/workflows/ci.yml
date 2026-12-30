@@ -173,7 +173,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: false
+          enable-cache: true
+          cache-suffix: ${{ github.job }}
       - name: actionlint
         shell: bash
         run: uvx --from actionlint-py actionlint 2>&1 | tee workflows.txt
@@ -200,7 +201,8 @@ jobs:
       # NOTE: no python-version pin - multicz needs Python >=3.12.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: false
+          enable-cache: true
+          cache-suffix: ${{ github.job }}
       - name: Validate multicz config
         shell: bash
         run: uv tool run multicz validate --strict 2>&1 | tee multicz.txt
