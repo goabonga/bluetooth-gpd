@@ -287,13 +287,151 @@ static void test_settings_compatibility(void)
 	bgpd_store_close(&a);
 }
 
+/* Copies a text without its end, as the files hold their names. */
+static void text(uint8_t *out, const char *from)
+{
+	while (*from != '\0')
+		*out++ = (uint8_t)*from++;
+}
+
+/* True when the saved name of the device is the expected one. */
+static bool named(const struct bgpd_store *store, const uint8_t *addr,
+		  const char *expected)
+{
+	const char *name = bgpd_store_name(store, addr);
+
+	return name != NULL && strcmp(name, expected) == 0;
+}
+
+static void test_names(void)
+{
+	static uint8_t before[4096], after[4096], file[11 + 3 * 256];
+	static const uint8_t garbage[] = "garbage-garbage";
+	static char long_name[400];
+	uint8_t mouse[36], headset[25], identity[23] = {0};
+	const uint8_t unknown[BGPD_ADDR_SIZE] = {
+	    9, 0, 0, 0, 0, 0, BGPD_ADDR_LE_PUBLIC};
+	struct bgpd_device *device;
+	size_t size;
+
+	ltk_key(mouse, 5);
+	link_key(headset, 7);
+	identity[0] = 8;
+	identity[6] = BGPD_ADDR_LE_PUBLIC;
+	CHECK(bgpd_store_open(&a, dir) == 0);
+	CHECK(bgpd_store_load(&a, "nam.keys") == 0);
+	CHECK(bgpd_store_add(&a, BGPD_KEY_LTK, mouse, 36) == 0);
+	CHECK(bgpd_store_add(&a, BGPD_KEY_LINK, headset, 25) == 0);
+	CHECK(bgpd_store_add(&a, BGPD_KEY_IRK, identity, 23) == 0);
+
+	/* Only a device that has a pairing key gets a name, and not an empty
+	 * one. */
+	CHECK(bgpd_store_name(&a, mouse) == NULL);
+	CHECK(bgpd_store_set_name(&a, unknown, "Stranger") == -1 &&
+	      errno == ENOENT);
+	CHECK(bgpd_store_set_name(&a, identity, "Identity") == -1 &&
+	      errno == ENOENT);
+	CHECK(bgpd_store_set_name(&a, mouse, "") == -1 && errno == EINVAL);
+	CHECK(slurp("nam.keys.names", after, sizeof(after)) == 0);
+
+	/* The names are in their own file: the file of the keys is not
+	 * touched. */
+	size = slurp("nam.keys", before, sizeof(before));
+	CHECK(bgpd_store_set_name(&a, mouse, "Mouse") == 0);
+	CHECK(bgpd_store_set_name(&a, headset, "Headset") == 0);
+	CHECK(named(&a, mouse, "Mouse"));
+	CHECK(slurp("nam.keys", after, sizeof(after)) == size);
+	CHECK(memcmp(before, after, size) == 0);
+	CHECK(slurp("nam.keys.names", after, sizeof(after)) == 11 + 2 * 256);
+
+	/* The same name is not written again; a new one replaces the old. */
+	{
+		struct stat first, second;
+		char path[300];
+
+		snprintf(path, sizeof(path), "%s/nam.keys.names", dir);
+		CHECK(stat(path, &first) == 0);
+		CHECK(bgpd_store_set_name(&a, mouse, "Mouse") == 0);
+		CHECK(stat(path, &second) == 0);
+		CHECK(first.st_ino == second.st_ino);
+		CHECK(bgpd_store_set_name(&a, mouse, "Travel mouse") == 0);
+		CHECK(stat(path, &second) == 0);
+		CHECK(first.st_ino != second.st_ino && a.name_count == 2);
+	}
+
+	/* A name longer than a device name is cut. */
+	memset(long_name, 'x', sizeof(long_name) - 1);
+	CHECK(bgpd_store_set_name(&a, headset, long_name) == 0);
+	memset(long_name + BGPD_NAME_SIZE - 1, 0,
+	       sizeof(long_name) - (BGPD_NAME_SIZE - 1));
+	CHECK(named(&a, headset, long_name));
+	CHECK(bgpd_store_set_name(&a, headset, "Headset") == 0);
+	bgpd_store_close(&a);
+
+	/* Another run finds the names and gives them to the devices, unless
+	 * a device already goes by a name. */
+	CHECK(bgpd_store_open(&b, dir) == 0);
+	CHECK(bgpd_store_load(&b, "nam.keys") == 0 && b.name_count == 2);
+	memset(&devices, 0, sizeof(devices));
+	device = bgpd_devices_get(&devices, headset);
+	CHECK(device != NULL);
+	if (device != NULL)
+		snprintf(device->name, sizeof(device->name),
+			 "Heard on the air");
+	bgpd_store_mark(&b, &devices);
+	CHECK(device != NULL && strcmp(device->name, "Heard on the air") == 0);
+	device = bgpd_devices_get(&devices, mouse);
+	CHECK(device != NULL && device->paired &&
+	      strcmp(device->name, "Travel mouse") == 0);
+
+	/* Forgetting a device drops its name with its keys. */
+	CHECK(bgpd_store_forget(&b, mouse) == 0);
+	CHECK(bgpd_store_name(&b, mouse) == NULL && b.name_count == 1);
+	CHECK(slurp("nam.keys.names", after, sizeof(after)) == 11 + 256);
+	CHECK(bgpd_store_load(&b, "nam.keys") == 0 && b.name_count == 1);
+	CHECK(named(&b, headset, "Headset"));
+
+	/* Names that cannot be read do not cost the keys. */
+	spill("nam.keys.names", garbage, sizeof(garbage));
+	CHECK(bgpd_store_load(&b, "nam.keys") == 0 && b.count == 2);
+	CHECK(b.name_count == 0 && bgpd_store_name(&b, headset) == NULL);
+
+	/*
+	 * The name of a device without key, an empty one, one without its
+	 * end and a repeated one are dropped.
+	 */
+	text(file, "BGPDNAM1\n");
+	file[9] = 3;
+	memcpy(file + 11, unknown, BGPD_ADDR_SIZE);
+	file[11 + 7] = 'U';
+	memcpy(file + 11 + 256, headset, BGPD_ADDR_SIZE);
+	memset(file + 11 + 256 + 7, 'h', 249);
+	memcpy(file + 11 + 512, headset, BGPD_ADDR_SIZE);
+	spill("nam.keys.names", file, sizeof(file));
+	CHECK(bgpd_store_load(&b, "nam.keys") == 0 && b.count == 2);
+	CHECK(b.name_count == 0);
+	memset(file + 11 + 256 + 7, 0, 249);
+	text(file + 11 + 256 + 7, "First");
+	text(file + 11 + 512 + 7, "Second");
+	spill("nam.keys.names", file, sizeof(file));
+	CHECK(bgpd_store_load(&b, "nam.keys") == 0 && b.name_count == 1);
+	CHECK(named(&b, headset, "First"));
+
+	/* A truncated file is not read at all. */
+	spill("nam.keys.names", file, sizeof(file) - 1);
+	CHECK(bgpd_store_load(&b, "nam.keys") == 0 && b.count == 2);
+	CHECK(b.name_count == 0);
+	bgpd_store_close(&b);
+}
+
 static void cleanup(const char *root)
 {
 	char path[300];
-	const char *files[] = {"nested/keys/ctl.keys", "nested/keys/bad.keys",
-			       "nested/keys/set.keys",
-			       "nested/keys/set.keys.settings",
-			       "nested/keys/.lock"};
+	const char *files[] = {
+	    "nested/keys/ctl.keys", "nested/keys/bad.keys",
+	    "nested/keys/set.keys", "nested/keys/set.keys.settings",
+	    "nested/keys/nam.keys", "nested/keys/nam.keys.names",
+	    "nested/keys/.lock"};
 	const char *dirs[] = {"nested/keys", "nested", ""};
 
 	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
@@ -320,6 +458,7 @@ int main(void)
 	test_forget();
 	test_settings();
 	test_settings_compatibility();
+	test_names();
 	test_corrupt_and_permissions();
 	cleanup(template);
 	if (failures) {
