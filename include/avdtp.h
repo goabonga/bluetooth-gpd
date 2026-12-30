@@ -94,6 +94,9 @@ void bgpd_avdtp_poll(struct bgpd_avdtp *a);
 /* True while the channels are open or opening. */
 bool bgpd_avdtp_active(const struct bgpd_avdtp *a);
 
+/* Sampling rate of the stream configured, in Hz; 0 before there is one. */
+unsigned int bgpd_avdtp_rate(const struct bgpd_avdtp *a);
+
 /* Asks the sink to start or suspend the stream; the state then follows. */
 int bgpd_avdtp_start(struct bgpd_avdtp *a);
 int bgpd_avdtp_suspend(struct bgpd_avdtp *a);

@@ -123,6 +123,7 @@ static void test_stream(void)
 	CHECK(a.sbc.rate == 44100 && a.sbc.channel_mode == 1 &&
 	      a.sbc.bitpool == 53 && a.sbc.loudness);
 	CHECK(memcmp(a.sbc.info, config + 8, 4) == 0);
+	CHECK(bgpd_avdtp_rate(&a) == 44100);
 	answer(2, NULL, 0);
 	expect(0x06, &seid2, 1);
 	answer(2, NULL, 0);
@@ -256,6 +257,7 @@ static void test_limits(void)
 {
 	bgpd_avdtp_init(&a);
 	CHECK(bgpd_avdtp_start(&a) == -1);
+	CHECK(bgpd_avdtp_rate(&a) == 0);
 	CHECK(!bgpd_avdtp_active(&a));
 	/* Only Classic devices stream audio. */
 	{

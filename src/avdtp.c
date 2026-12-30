@@ -140,6 +140,11 @@ bool bgpd_avdtp_active(const struct bgpd_avdtp *a)
 	return a->state != BGPD_AVDTP_IDLE;
 }
 
+unsigned int bgpd_avdtp_rate(const struct bgpd_avdtp *a)
+{
+	return a->sbc.rate;
+}
+
 void bgpd_avdtp_close(struct bgpd_avdtp *a)
 {
 	if (a->sig >= 0 && a->state >= BGPD_AVDTP_READY) {
