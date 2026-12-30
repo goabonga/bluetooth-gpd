@@ -188,6 +188,37 @@ static void connect_command(struct bgpd_daemon *daemon,
 	s = find_slot(daemon, d->addr);
 	if (s != NULL) {
 		s->held = false;
+		s->asked = true;
+		s->retry = 0;
+	}
+}
+
+/* Saves whether the daemon connects a HID device by itself. */
+static void autoconnect_command(struct bgpd_daemon *daemon,
+				const struct bgpd_device *d, bool on)
+{
+	struct bgpd_mgmt *m = daemon->mgmt;
+	struct bgpd_daemon_slot *s = slot_of(daemon, d->addr);
+
+	if (!d->paired) {
+		snprintf(m->status, sizeof(m->status), "Pair the device first");
+		return;
+	}
+	if (d->addr[6] == BGPD_ADDR_BREDR) {
+		snprintf(m->status, sizeof(m->status),
+			 "Only input devices are connected automatically");
+		return;
+	}
+	if (bgpd_store_set_autoconnect(&m->store, d->addr, on) < 0) {
+		snprintf(m->status, sizeof(m->status), "Setting not saved: %s",
+			 strerror(errno));
+		return;
+	}
+	snprintf(m->status, sizeof(m->status), "%.64s: automatic connection %s",
+		 d->name, on ? "on" : "off");
+	/* Turning it on also ends what a disconnection held back. */
+	if (on && s != NULL) {
+		s->held = false;
 		s->retry = 0;
 	}
 }
@@ -254,7 +285,9 @@ static void handle(void *context, const struct bgpd_ipc_command *command)
 	struct bgpd_mgmt *m = daemon->mgmt;
 	struct bgpd_device *d = NULL;
 
-	if (command->kind >= BGPD_IPC_PAIR && command->kind <= BGPD_IPC_TONE) {
+	if ((command->kind >= BGPD_IPC_PAIR &&
+	     command->kind <= BGPD_IPC_TONE) ||
+	    command->kind == BGPD_IPC_AUTOCONNECT) {
 		d = bgpd_devices_get(&m->devices, command->addr);
 		if (d == NULL)
 			return;
@@ -310,6 +343,9 @@ static void handle(void *context, const struct bgpd_ipc_command *command)
 		snprintf(m->status, sizeof(m->status), "Playback lead: %u ms",
 			 daemon->lead_ms);
 		break;
+	case BGPD_IPC_AUTOCONNECT:
+		autoconnect_command(daemon, d, command->value != 0);
+		break;
 	default: /* a command of the protocol the daemon does not act on */
 		break;
 	}
@@ -332,7 +368,7 @@ static void release_slots(struct bgpd_daemon *daemon)
 				paired = m->devices.items[j].paired;
 		if (!paired) {
 			bgpd_hog_close(&s->hog);
-			s->used = s->held = false;
+			s->used = s->held = s->asked = false;
 		}
 	}
 }
@@ -436,15 +472,24 @@ void bgpd_daemon_poll(struct bgpd_daemon *daemon)
 		return;
 	release_slots(daemon);
 	for (size_t i = 0; i < m->devices.count; i++) {
-		const struct bgpd_device *d = &m->devices.items[i];
+		struct bgpd_device *d = &m->devices.items[i];
 		struct bgpd_daemon_slot *s;
 
+		/* The interfaces are shown the setting the store holds. */
+		d->manual = d->paired && d->addr[6] != BGPD_ADDR_BREDR &&
+			    !bgpd_store_autoconnect(&m->store, d->addr);
 		if (!d->paired || d->addr[6] == BGPD_ADDR_BREDR)
 			continue;
 		s = find_slot(daemon, d->addr);
-		if (s == NULL || s->held || bgpd_hog_active(&s->hog) ||
-		    now < s->retry)
+		if (s == NULL)
 			continue;
+		if (bgpd_hog_active(&s->hog)) {
+			s->asked = false;
+			continue;
+		}
+		if (s->held || now < s->retry || (d->manual && !s->asked))
+			continue;
+		s->asked = false;
 		s->retry = now + BGPD_DAEMON_RETRY_MS;
 		s->hog.trace = m->trace;
 		s->hog.trace_start = m->trace_start;

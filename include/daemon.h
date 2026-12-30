@@ -7,7 +7,9 @@
  * The daemon owns the management socket and one HID-over-GATT connection
  * per paired LE device. When a link drops or a device is out of range, the
  * connection is tried again after a delay, so the devices stay usable
- * without any interface running.
+ * without any interface running. A device whose automatic connection was
+ * turned off, a setting kept in the key store, is only connected when a
+ * connection is asked, once.
  */
 #ifndef BGPD_DAEMON_H
 #define BGPD_DAEMON_H
@@ -27,7 +29,8 @@
 
 struct bgpd_daemon_slot {
 	bool used;
-	bool held; /* disconnected on purpose: no automatic connection */
+	bool held;  /* disconnected on purpose: no automatic connection */
+	bool asked; /* a connection was asked: tried once in any case */
 	uint8_t addr[BGPD_ADDR_SIZE];
 	uint64_t retry; /* bgpd_now() of the next connection attempt */
 	struct bgpd_hog hog;

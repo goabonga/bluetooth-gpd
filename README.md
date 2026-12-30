@@ -96,7 +96,11 @@ connects as soon as it runs.
 A BLE keyboard, mouse or game controller (HID over GATT, such as a Flipper
 Zero in keyboard mode) is connected by the daemon right after its pairing
 and again whenever it is paired and in range: the daemon reads its report
-map and forwards its reports to the kernel through `/dev/uhid`. The udev rule
+map and forwards its reports to the kernel through `/dev/uhid`. That
+automatic connection is a setting of each device, on by default and saved
+next to the pairing keys (in a `.settings` file), so it is kept when the
+daemon restarts: once turned off, the device is only connected when a
+connection is asked, one attempt each time. The udev rule
 `71-bluetooth-uhid.rules` gives that device to the group `bluetooth`, and
 the module `uhid` is loaded at boot (`modprobe uhid` loads it at once).
 
@@ -193,15 +197,18 @@ Other programs can follow and drive the daemon on its control socket
 of its state whenever it changes: tab-separated records `state`, `adapter`,
 `status`, `warning`, `prompt`, one `device` per device
 (`ADDR14 flags rssi name`, the address being 14 hexadecimal digits: six
-little-endian bytes and the type), one `audio` record per
+little-endian bytes and the type, and the flags the sum of 1 paired, 2 key
+saved, 4 connected, 8 RSSI known and 16 no automatic connection), one `audio` record per
 audio device in use (`ADDR14 connecting|ready|streaming volume name`, the
 volume being 0 to 100, or -1 when unknown), `lead` with the playback lead of the audio in
 milliseconds, and `end`. A snapshot replaces the previous one. The client sends one
 command per line: `scan`, `power`, `adapter`, `visible`, `cancel`,
 `accept [input]`, `reject`, `pair`, `connect`, `disconnect`, `unpair` and `tone`
-followed by an address, `volume ADDR14 N` (N from 0 to 100) and `lead N`
+followed by an address, `volume ADDR14 N` (N from 0 to 100), `lead N`
 (the playback lead in milliseconds, from 10 to 200: the audio is sent that far ahead of
-real time, 60 ms unless it is changed; the streams being played follow at once). `include/ipc.h` is the reference.
+real time, 60 ms unless it is changed; the streams being played follow at once) and
+`autoconnect ADDR14 N` (0 turns the automatic connection of a paired HID
+device off, 1 turns it on). `include/ipc.h` is the reference.
 
 ## Tests
 
