@@ -119,6 +119,13 @@ key daemon to bind. A button whose release does not come within two seconds
 is released. The other buttons are answered "not implemented", and so are
 these when `/dev/uhid` cannot be opened.
 
+The battery level of a headset is shown next to its volume once the headset
+has reported it. It does so on its hands-free link, with the Apple accessory
+commands (`AT+XAPL`, then `AT+IPHONEACCEV`, ten levels) or with the battery
+indicator of HFP 1.7 (`AT+BIND`, then `AT+BIEV=2,<0-100>`), and the daemon
+only opens that link for the microphone (see below): the level is the last
+one reported while recording, kept until the device is disconnected.
+
 ## Playing audio
 
 Applications play through the ALSA PCM `bluetooth_out` (`make install`
@@ -196,7 +203,10 @@ of its state whenever it changes: tab-separated records `state`, `adapter`,
 (`ADDR14 flags rssi name`, the address being 14 hexadecimal digits: six
 little-endian bytes and the type), one `audio` record per
 audio device in use (`ADDR14 connecting|ready|streaming volume name`, the
-volume being 0 to 100, or -1 when unknown) and `end`. A snapshot replaces the previous one. The client sends one
+volume being 0 to 100, or -1 when unknown), followed by a `battery` record
+(`ADDR14 level`, 0 to 100) only when that device reported its battery level,
+and `end`. The `bluetooth` interface of a version that did not know the
+`battery` record refuses a snapshot that has one. A snapshot replaces the previous one. The client sends one
 command per line: `scan`, `power`, `adapter`, `visible`, `cancel`,
 `accept [input]`, `reject`, `pair`, `connect`, `disconnect`, `unpair` and `tone`
 followed by an address, and `volume ADDR14 N` (N from 0 to 100). `include/ipc.h` is the reference.
