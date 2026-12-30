@@ -3,6 +3,15 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.2.0] - 2026-12-30
+
+### Added
+
+- **audio**: make the playback lead of a stream adjustable (`8ff18fd`)
+- set the playback lead through the control protocol (`09136af`)
+- **daemon**: add --lead to start with another playback lead (`e709381`)
+- **ui**: change the playback lead with [ and ] (`4fb248f`)
+
 ## [0.1.1] - 2026-11-09
 
 ### Fixed

@@ -1,12 +1,12 @@
 {
   "version": 1,
-  "git_head": "b535f5b623ea1bad37c4cfa73f6432e36ed1af4d",
-  "git_head_short": "b535f5b",
-  "timestamp": "2026-11-09T16:15:50Z",
+  "git_head": "4fb248f1ce93463af10d12d4802cfb8d27b9539f",
+  "git_head_short": "4fb248f",
+  "timestamp": "2026-12-30T17:54:17Z",
   "components": {
     "bluetooth-gpd": {
-      "version": "0.1.1",
-      "tag": "v0.1.1",
+      "version": "0.2.0",
+      "tag": "v0.2.0",
       "tag_sha": null
     }
   }
