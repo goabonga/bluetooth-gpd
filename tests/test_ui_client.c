@@ -223,6 +223,21 @@ int main(void)
 	c = press(ui, 'd');
 	CHECK(c != NULL && c->kind == BGPD_IPC_DISCONNECT);
 
+	/* The automatic connection is turned off, then on again. */
+	c = press(ui, 'r');
+	CHECK(c != NULL && c->kind == BGPD_IPC_AUTOCONNECT && c->value == 0);
+	CHECK(c != NULL && memcmp(c->addr, keyboard, BGPD_ADDR_SIZE) == 0);
+	d = bgpd_devices_get(&daemon_state->devices, keyboard);
+	if (d != NULL)
+		d->manual = true;
+	exchange(ui);
+	CHECK(mirror->devices.items[0].manual);
+	c = press(ui, 'r');
+	CHECK(c != NULL && c->kind == BGPD_IPC_AUTOCONNECT && c->value == 1);
+	if (d != NULL)
+		d->manual = false;
+	exchange(ui);
+
 	/* Forgetting asks first. */
 	CHECK(press(ui, 'x') == NULL);
 	c = press(ui, 'y');
