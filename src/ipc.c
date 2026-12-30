@@ -15,6 +15,8 @@
 #define FLAG_SAVED 2U
 #define FLAG_CONNECTED 4U
 #define FLAG_RSSI 8U
+#define FLAG_MANUAL 16U
+#define FLAGS_MAX 31
 #define HEX_LENGTH 14U /* two digits for each of the seven address bytes */
 
 static const struct {
@@ -122,7 +124,8 @@ size_t bgpd_ipc_snapshot(const struct bgpd_mgmt *m, char *out, size_t size)
 		unsigned int flags = (d->paired ? FLAG_PAIRED : 0U) |
 				     (d->saved ? FLAG_SAVED : 0U) |
 				     (d->connected ? FLAG_CONNECTED : 0U) |
-				     (d->has_rssi ? FLAG_RSSI : 0U);
+				     (d->has_rssi ? FLAG_RSSI : 0U) |
+				     (d->manual ? FLAG_MANUAL : 0U);
 
 		hex(d->addr, address);
 		clean(d->name, name, sizeof(name));
@@ -249,7 +252,8 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 		} else if (strcmp(f[0], "device") == 0 && n == 5) {
 			uint8_t addr[BGPD_ADDR_SIZE];
 
-			if (!unhex(f[1], addr) || !number(f[2], 0, 15, &v[0]) ||
+			if (!unhex(f[1], addr) ||
+			    !number(f[2], 0, FLAGS_MAX, &v[0]) ||
 			    !number(f[3], -128, 127, &v[1]) ||
 			    ++count > BGPD_MAX_DEVICES)
 				return -1;
@@ -266,6 +270,7 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 				d->saved = (flags & FLAG_SAVED) != 0;
 				d->connected = (flags & FLAG_CONNECTED) != 0;
 				d->has_rssi = (flags & FLAG_RSSI) != 0;
+				d->manual = (flags & FLAG_MANUAL) != 0;
 				d->rssi = (int)v[1];
 			}
 		} else if (strcmp(f[0], "audio") == 0 && n == 5) {
