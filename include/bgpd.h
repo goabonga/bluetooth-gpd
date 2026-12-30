@@ -4,6 +4,6 @@
 #ifndef BGPD_H
 #define BGPD_H
 
-#define BGPD_VERSION "0.3.0"
+#define BGPD_VERSION "0.4.0"
 
 #endif /* BGPD_H */

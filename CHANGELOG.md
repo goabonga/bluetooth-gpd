@@ -3,6 +3,13 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.4.0] - 2026-12-30
+
+### Added
+
+- **store**: save the name of a paired device (`94252fd`)
+- **mgmt**: keep the names of the paired devices across restarts (`25afa50`)
+
 ## [0.3.0] - 2026-12-30
 
 ### Added
