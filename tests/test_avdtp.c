@@ -208,6 +208,35 @@ static void test_unusable_codec(void)
 	drop_pairs();
 }
 
+/* The endpoints are asked in turn until one offers a codec we encode. */
+static void test_later_endpoint(void)
+{
+	static const uint8_t sinks[] = {0x08, 0x08, 0x0c, 0x08, 0x10, 0x08};
+	/* An MPEG-2,4 AAC endpoint, then an SBC one limited to bitpool 40. */
+	static const uint8_t aac[] = {1,    0,	  7,	8,    0,    2,
+				      0x80, 0x01, 0x8c, 0x84, 0xe2, 0x00};
+	static const uint8_t caps[] = {1, 0, 7, 6, 0, 0, 0x11, 0x15, 2, 40};
+	static const uint8_t config[] = {0x0c, 0x04, 1,	   0,	 7,  6,
+					 0,    0,    0x11, 0x15, 40, 40};
+	const uint8_t seid2 = 0x08, seid3 = 0x0c;
+
+	connect_pairs();
+	a.open_channel = open_channel;
+	CHECK(bgpd_avdtp_connect(&a, headset, "Headset") == 0);
+	bgpd_avdtp_poll(&a);
+	expect(0x01, NULL, 0);
+	answer(2, sinks, sizeof(sinks));
+	expect(0x02, &seid2, 1);
+	answer(2, aac, sizeof(aac));
+	expect(0x02, &seid3, 1);
+	answer(2, caps, sizeof(caps));
+	/* The third endpoint is not asked: SBC is the codec of the stream. */
+	expect(0x03, config, sizeof(config));
+	CHECK(a.state == BGPD_AVDTP_CONFIGURE && a.codec == BGPD_AVDTP_SBC);
+	CHECK(a.seid == 3 && a.sbc.rate == 48000 && a.sbc.bitpool == 40);
+	drop_pairs();
+}
+
 static void test_rejection(void)
 {
 	const uint8_t error = 0x31;
@@ -259,6 +288,8 @@ int main(void)
 	test_no_endpoint();
 	bgpd_avdtp_init(&a);
 	test_unusable_codec();
+	bgpd_avdtp_init(&a);
+	test_later_endpoint();
 	bgpd_avdtp_init(&a);
 	test_rejection();
 	test_limits();
