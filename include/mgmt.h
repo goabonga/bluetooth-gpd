@@ -74,6 +74,16 @@ enum bgpd_audio_state {
 	BGPD_AUDIO_STREAMING,
 };
 
+/*
+ * The playback lead: how far ahead of real time the audio is sent to a
+ * device, in milliseconds. It absorbs the polling delay of the daemon (5 ms
+ * while it streams), so less than two polls would starve the device; every
+ * millisecond of it delays the sound, so more than 200 ms is of no use.
+ */
+#define BGPD_LEAD_MIN_MS 10U
+#define BGPD_LEAD_DEFAULT_MS 60U
+#define BGPD_LEAD_MAX_MS 200U
+
 struct bgpd_audio_info {
 	bool active;
 	uint8_t addr[BGPD_ADDR_SIZE];
@@ -108,6 +118,7 @@ struct bgpd_mgmt {
 	struct bgpd_devices devices;
 	struct bgpd_audio_info audio[BGPD_MAX_AUDIO];
 	size_t audio_count;
+	unsigned int lead_ms; /* playback lead of the daemon, 0 when unknown */
 	struct bgpd_store store;
 };
 
