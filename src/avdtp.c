@@ -58,6 +58,7 @@ struct l2cap_options {
 #define CAP_MEDIA_TRANSPORT 0x01U
 #define CAP_MEDIA_CODEC 0x07U
 #define CODEC_SBC 0x00U
+#define CODEC_VENDOR 0xffU
 #define MEDIA_AUDIO 0x00U
 #define RTP_HEADER_SIZE 12U
 #define PAYLOAD_TYPE 0x60
@@ -75,6 +76,17 @@ struct l2cap_options {
 #define SBC_LOUDNESS 0x01U
 #define SBC_SNR 0x02U
 #define MAX_BITPOOL 53U
+
+/*
+ * aptX is a vendor codec: its information starts with the vendor (0x4f)
+ * and the codec (1), both little-endian, then holds one byte with the
+ * sampling frequencies in the high half and the channel modes in the low.
+ */
+static const uint8_t aptx_id[6] = {0x4f, 0x00, 0x00, 0x00, 0x01, 0x00};
+#define APTX_RATE_48000 0x10U
+#define APTX_RATE_44100 0x20U
+#define APTX_MODE_STEREO 0x02U
+#define APTX_WORD 4U /* bytes of the code words of four stereo samples */
 
 static uint64_t now_ms(void)
 {
@@ -142,7 +154,7 @@ bool bgpd_avdtp_active(const struct bgpd_avdtp *a)
 
 unsigned int bgpd_avdtp_rate(const struct bgpd_avdtp *a)
 {
-	return a->sbc.rate;
+	return a->codec == BGPD_AVDTP_APTX ? a->aptx.rate : a->sbc.rate;
 }
 
 void bgpd_avdtp_close(struct bgpd_avdtp *a)
@@ -246,6 +258,32 @@ static size_t configure_sbc(struct bgpd_avdtp *a, uint8_t *out)
 	return 6;
 }
 
+/* Chooses the aptX configuration: stereo, at a rate the SBC stream uses. */
+static bool choose_aptx(struct bgpd_avdtp *a, uint8_t info)
+{
+	if ((info & APTX_MODE_STEREO) == 0)
+		return false;
+	if ((info & APTX_RATE_44100) != 0)
+		a->aptx.rate = 44100;
+	else if ((info & APTX_RATE_48000) != 0)
+		a->aptx.rate = 48000;
+	else
+		return false;
+	return true;
+}
+
+/* The aptX codec capability to configure; returns its size. */
+static size_t configure_aptx(const struct bgpd_avdtp *a, uint8_t *out)
+{
+	out[0] = (uint8_t)(MEDIA_AUDIO << 4U);
+	out[1] = CODEC_VENDOR;
+	memcpy(out + 2, aptx_id, sizeof(aptx_id));
+	out[8] = (uint8_t)((a->aptx.rate == 44100 ? APTX_RATE_44100
+						  : APTX_RATE_48000) |
+			   APTX_MODE_STEREO);
+	return 9;
+}
+
 static bool encodes(const struct bgpd_avdtp *a, unsigned int codec)
 {
 	return (a->codecs & BGPD_AVDTP_CODEC_BIT(codec)) != 0;
@@ -265,6 +303,11 @@ static void note_offer(struct bgpd_avdtp *a, const uint8_t *cap, size_t length)
 	if (cap[1] == CODEC_SBC && length == 6 && encodes(a, BGPD_AVDTP_SBC) &&
 	    a->offers[BGPD_AVDTP_SBC] == 0 && choose_sbc(a, cap + 2))
 		a->offers[BGPD_AVDTP_SBC] = seid;
+	if (cap[1] == CODEC_VENDOR && length == 9 &&
+	    memcmp(cap + 2, aptx_id, sizeof(aptx_id)) == 0 &&
+	    encodes(a, BGPD_AVDTP_APTX) && a->offers[BGPD_AVDTP_APTX] == 0 &&
+	    choose_aptx(a, cap[8]))
+		a->offers[BGPD_AVDTP_APTX] = seid;
 }
 
 /* The preferred codec among those the endpoints offered, or -1. */
@@ -295,7 +338,7 @@ static bool settled(const struct bgpd_avdtp *a)
 /* Configures the endpoint of the best offer; false when there is none. */
 static bool configure(struct bgpd_avdtp *a)
 {
-	uint8_t payload[2 + 2 + 2 + 6];
+	uint8_t payload[2 + 2 + 2 + 9];
 	int best = best_offer(a);
 	size_t size = 0;
 
@@ -303,6 +346,10 @@ static bool configure(struct bgpd_avdtp *a)
 	case BGPD_AVDTP_SBC:
 		a->codec = BGPD_AVDTP_SBC;
 		size = configure_sbc(a, payload + 6);
+		break;
+	case BGPD_AVDTP_APTX:
+		a->codec = BGPD_AVDTP_APTX;
+		size = configure_aptx(a, payload + 6);
 		break;
 	default:
 		return false;
@@ -382,8 +429,11 @@ static void connected_media(struct bgpd_avdtp *a)
 		a->mtu = options.omtu;
 	a->state = BGPD_AVDTP_READY;
 	a->deadline = 0;
-	say(a, "Audio ready: SBC %u Hz, bitpool %u", a->sbc.rate,
-	    a->sbc.bitpool);
+	if (a->codec == BGPD_AVDTP_APTX)
+		say(a, "Audio ready: aptX %u Hz", a->aptx.rate);
+	else
+		say(a, "Audio ready: SBC %u Hz, bitpool %u", a->sbc.rate,
+		    a->sbc.bitpool);
 }
 
 /* 1 when the channel is connected, 0 while it connects, -1 when it failed. */
@@ -439,6 +489,17 @@ static void on_response(struct bgpd_avdtp *a, bool accepted, const uint8_t *p,
 		if (a->state == BGPD_AVDTP_CAPABILITIES) {
 			a->sep_next++;
 			ask_capabilities(a);
+			return;
+		}
+		if (a->state == BGPD_AVDTP_CONFIGURE &&
+		    a->codec != BGPD_AVDTP_SBC) {
+			/* An optional codec: SBC, which is mandatory, or
+			 * another endpoint may still be accepted. */
+			a->offers[a->codec] = 0;
+			if (!configure(a)) {
+				a->sep_next++;
+				ask_capabilities(a);
+			}
 			return;
 		}
 		if (a->state == BGPD_AVDTP_STARTING)
@@ -598,38 +659,54 @@ int bgpd_avdtp_suspend(struct bgpd_avdtp *a)
 	return send_signal(a, SIG_SUSPEND, &seid, 1);
 }
 
+/* Bytes that precede the frames in a media packet. */
+static size_t media_header(const struct bgpd_avdtp *a)
+{
+	/* aptX is sent bare; SBC follows the RTP header and a frame count. */
+	return a->codec == BGPD_AVDTP_APTX ? 0 : RTP_HEADER_SIZE + 1U;
+}
+
 size_t bgpd_avdtp_capacity(const struct bgpd_avdtp *a)
 {
-	return a->mtu > RTP_HEADER_SIZE + 1U ? a->mtu - RTP_HEADER_SIZE - 1U
-					     : 0;
+	size_t header = media_header(a);
+
+	if (a->codec == BGPD_AVDTP_APTX)
+		return a->mtu - a->mtu % APTX_WORD;
+	return a->mtu > header ? a->mtu - header : 0;
 }
 
 int bgpd_avdtp_send(struct bgpd_avdtp *a, const uint8_t *frames, size_t size,
 		    unsigned int count, unsigned int samples)
 {
 	uint8_t packet[65536];
+	size_t header = media_header(a);
 	ssize_t n;
 
-	if (a->state != BGPD_AVDTP_STREAMING || count == 0 || count > 15 ||
-	    size > bgpd_avdtp_capacity(a) ||
-	    size + RTP_HEADER_SIZE + 1U > sizeof(packet))
+	if (a->state != BGPD_AVDTP_STREAMING || count == 0 ||
+	    (a->codec == BGPD_AVDTP_SBC && count > 15) ||
+	    (a->codec == BGPD_AVDTP_APTX &&
+	     (size == 0 || size % APTX_WORD != 0)) ||
+	    size > bgpd_avdtp_capacity(a) || size + header > sizeof(packet))
 		return -1;
-	packet[0] = 0x80;
-	packet[1] = PAYLOAD_TYPE;
-	packet[2] = (uint8_t)(a->seq >> 8U);
-	packet[3] = (uint8_t)a->seq;
-	for (unsigned int i = 0; i < 4; i++) {
-		packet[4 + i] = (uint8_t)(a->timestamp >> (24U - 8U * i));
-		packet[8 + i] = (uint8_t)(a->ssrc >> (24U - 8U * i));
+	if (header > 0) {
+		packet[0] = 0x80;
+		packet[1] = PAYLOAD_TYPE;
+		packet[2] = (uint8_t)(a->seq >> 8U);
+		packet[3] = (uint8_t)a->seq;
+		for (unsigned int i = 0; i < 4; i++) {
+			packet[4 + i] =
+			    (uint8_t)(a->timestamp >> (24U - 8U * i));
+			packet[8 + i] = (uint8_t)(a->ssrc >> (24U - 8U * i));
+		}
+		packet[RTP_HEADER_SIZE] = (uint8_t)count;
 	}
-	packet[RTP_HEADER_SIZE] = (uint8_t)count;
-	memcpy(packet + RTP_HEADER_SIZE + 1U, frames, size);
+	memcpy(packet + header, frames, size);
 	do {
-		n = write(a->media, packet, size + RTP_HEADER_SIZE + 1U);
+		n = write(a->media, packet, size + header);
 	} while (n < 0 && errno == EINTR);
 	if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
 		return -1; /* the sink is slower than the audio: drop it */
-	if (n != (ssize_t)(size + RTP_HEADER_SIZE + 1U)) {
+	if (n != (ssize_t)(size + header)) {
 		fail(a, "Lost the audio channel");
 		return -1;
 	}

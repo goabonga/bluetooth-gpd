@@ -40,6 +40,7 @@ enum bgpd_avdtp_state {
  */
 enum bgpd_avdtp_codec {
 	BGPD_AVDTP_SBC,
+	BGPD_AVDTP_APTX,   /* only when the caller sets its bit in codecs */
 	BGPD_AVDTP_CODECS, /* how many there are */
 };
 
@@ -53,6 +54,11 @@ struct bgpd_avdtp_sbc {
 	uint8_t bitpool;
 	bool loudness;	 /* loudness allocation, else SNR */
 	uint8_t info[4]; /* the A2DP SBC codec information, as configured */
+};
+
+/* aptX configuration chosen with the sink: always stereo. */
+struct bgpd_avdtp_aptx {
+	unsigned int rate; /* 44100 or 48000 */
 };
 
 struct bgpd_avdtp {
@@ -70,6 +76,7 @@ struct bgpd_avdtp {
 	uint8_t offers[BGPD_AVDTP_CODECS];
 	enum bgpd_avdtp_codec codec; /* of the stream configured */
 	struct bgpd_avdtp_sbc sbc;
+	struct bgpd_avdtp_aptx aptx;
 	uint16_t mtu, seq;
 	uint32_t timestamp, ssrc;
 	uint64_t deadline;
@@ -102,9 +109,11 @@ int bgpd_avdtp_start(struct bgpd_avdtp *a);
 int bgpd_avdtp_suspend(struct bgpd_avdtp *a);
 
 /*
- * Sends frames of SBC audio (count frames, size bytes) that hold samples
- * samples of each channel. Needs the STREAMING state; returns -1 when the
- * packet does not fit the channel or could not be sent.
+ * Sends frames of audio encoded with the codec of the stream (count frames,
+ * size bytes) that hold samples samples of each channel: at most 15 frames
+ * of SBC behind the RTP and SBC payload headers, or the aptX code words
+ * alone. Needs the STREAMING state; returns -1 when the packet does not fit
+ * the channel or could not be sent.
  */
 int bgpd_avdtp_send(struct bgpd_avdtp *a, const uint8_t *frames, size_t size,
 		    unsigned int count, unsigned int samples);
