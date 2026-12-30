@@ -35,13 +35,16 @@ enum bgpd_ipc_kind {
 	BGPD_IPC_TONE,	 /* plays a test tone on an audio device */
 	BGPD_IPC_VOLUME, /* sets the volume of an audio device (addr, value) */
 	BGPD_IPC_LEAD,	 /* sets the playback lead of the audio (value) */
+	/* Turns the automatic connection of a device on or off (addr, value) */
+	BGPD_IPC_AUTOCONNECT,
 };
 
 struct bgpd_ipc_command {
 	enum bgpd_ipc_kind kind;
 	uint8_t addr[BGPD_ADDR_SIZE]; /* the device the command is about */
 	char input[BGPD_INPUT_SIZE];  /* ACCEPT: PIN or passkey, or empty */
-	int value;		      /* VOLUME: 0 to 100; LEAD: ms */
+	/* VOLUME: 0 to 100; LEAD: ms; AUTOCONNECT: 0 (off) or 1 (on) */
+	int value;
 };
 
 /*
