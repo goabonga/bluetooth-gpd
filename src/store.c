@@ -155,32 +155,19 @@ static int write_all(int fd, const uint8_t *data, size_t size)
 	return 0;
 }
 
-static int save(struct bgpd_store *store)
+/* Replaces the file name of the directory by data, at once or not at all. */
+static int replace_file(struct bgpd_store *store, const char *name,
+			const uint8_t *data, size_t size)
 {
-	char tmp[BGPD_STORE_FILE_SIZE + 32];
-	uint8_t header[HEADER_SIZE];
+	char tmp[BGPD_STORE_FILE_SIZE + 48];
 	int fd, result, saved;
 
-	if (store->dirfd < 0 || store->file[0] == '\0') {
-		errno = EBADF;
-		return -1;
-	}
-	snprintf(tmp, sizeof(tmp), ".%s.%ld.tmp", store->file, (long)getpid());
+	snprintf(tmp, sizeof(tmp), ".%s.%ld.tmp", name, (long)getpid());
 	fd = openat(store->dirfd, tmp,
 		    O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 	if (fd < 0)
 		return -1;
-	memcpy(header, magic, MAGIC_SIZE);
-	put16(header + MAGIC_SIZE, (uint16_t)store->count);
-	result = write_all(fd, header, sizeof(header));
-	for (size_t i = 0; i < store->count && result == 0; i++) {
-		uint8_t record[RECORD_SIZE] = {0};
-
-		record[0] = store->keys[i].kind;
-		record[1] = store->keys[i].length;
-		memcpy(record + 2, store->keys[i].data, store->keys[i].length);
-		result = write_all(fd, record, sizeof(record));
-	}
+	result = write_all(fd, data, size);
 	if (result == 0)
 		result = fsync(fd);
 	saved = errno;
@@ -189,7 +176,7 @@ static int save(struct bgpd_store *store)
 		saved = errno;
 	}
 	if (result == 0 &&
-	    renameat(store->dirfd, tmp, store->dirfd, store->file) < 0) {
+	    renameat(store->dirfd, tmp, store->dirfd, name) < 0) {
 		result = -1;
 		saved = errno;
 	}
@@ -202,6 +189,28 @@ static int save(struct bgpd_store *store)
 		errno = saved;
 	}
 	return result;
+}
+
+static int save(struct bgpd_store *store)
+{
+	static uint8_t data[HEADER_SIZE + BGPD_MAX_KEYS * RECORD_SIZE];
+	size_t size = HEADER_SIZE + store->count * RECORD_SIZE;
+
+	if (store->dirfd < 0 || store->file[0] == '\0') {
+		errno = EBADF;
+		return -1;
+	}
+	memset(data, 0, size);
+	memcpy(data, magic, MAGIC_SIZE);
+	put16(data + MAGIC_SIZE, (uint16_t)store->count);
+	for (size_t i = 0; i < store->count; i++) {
+		uint8_t *record = data + HEADER_SIZE + i * RECORD_SIZE;
+
+		record[0] = store->keys[i].kind;
+		record[1] = store->keys[i].length;
+		memcpy(record + 2, store->keys[i].data, store->keys[i].length);
+	}
+	return replace_file(store, store->file, data, size);
 }
 
 static bool valid_key(const struct bgpd_key *key)
