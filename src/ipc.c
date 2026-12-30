@@ -35,6 +35,7 @@ static const struct {
     {"unpair", BGPD_IPC_UNPAIR, true, false, false},
     {"tone", BGPD_IPC_TONE, true, false, false},
     {"volume", BGPD_IPC_VOLUME, true, false, true},
+    {"lead", BGPD_IPC_LEAD, false, false, true},
 };
 
 /* ---- writing ---- */
@@ -139,6 +140,8 @@ size_t bgpd_ipc_snapshot(const struct bgpd_mgmt *m, char *out, size_t size)
 		put(&o, "audio\t%s\t%s\t%d\t%s\n", address, states[info->state],
 		    info->volume, name);
 	}
+	if (m->lead_ms != 0)
+		put(&o, "lead\t%u\n", m->lead_ms);
 	put(&o, "end\n");
 	return o.full ? 0 : o.used;
 }
@@ -182,6 +185,7 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 	if (apply) {
 		m->devices.count = 0;
 		m->audio_count = 0;
+		m->lead_ms = 0;
 	}
 	while (*snapshot != '\0' && !ended) {
 		const char *eol = strchr(snapshot, '\n');
@@ -288,6 +292,12 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 				snprintf(info->name, sizeof(info->name), "%s",
 					 f[4]);
 			}
+		} else if (strcmp(f[0], "lead") == 0 && n == 2) {
+			if (!number(f[1], BGPD_LEAD_MIN_MS, BGPD_LEAD_MAX_MS,
+				    &v[0]))
+				return -1;
+			if (apply)
+				m->lead_ms = (unsigned int)v[0];
 		} else if (strcmp(f[0], "end") == 0 && n == 1) {
 			ended = true;
 		} else {
@@ -372,10 +382,13 @@ int bgpd_ipc_parse(const char *line, struct bgpd_ipc_command *command)
 				   ? 0
 				   : -1;
 		if (commands[i].number) {
+			bool lead = commands[i].kind == BGPD_IPC_LEAD;
 			long value;
 
 			if (argument == NULL ||
-			    !number(argument, 0, 100, &value))
+			    !number(argument, lead ? (long)BGPD_LEAD_MIN_MS : 0,
+				    lead ? (long)BGPD_LEAD_MAX_MS : 100,
+				    &value))
 				return -1;
 			command->value = (int)value;
 			return 0;

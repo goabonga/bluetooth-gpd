@@ -185,10 +185,13 @@ of its state whenever it changes: tab-separated records `state`, `adapter`,
 (`ADDR14 flags rssi name`, the address being 14 hexadecimal digits: six
 little-endian bytes and the type), one `audio` record per
 audio device in use (`ADDR14 connecting|ready|streaming volume name`, the
-volume being 0 to 100, or -1 when unknown) and `end`. A snapshot replaces the previous one. The client sends one
+volume being 0 to 100, or -1 when unknown), `lead` with the playback lead of the audio in
+milliseconds, and `end`. A snapshot replaces the previous one. The client sends one
 command per line: `scan`, `power`, `adapter`, `visible`, `cancel`,
 `accept [input]`, `reject`, `pair`, `connect`, `disconnect`, `unpair` and `tone`
-followed by an address, and `volume ADDR14 N` (N from 0 to 100). `include/ipc.h` is the reference.
+followed by an address, `volume ADDR14 N` (N from 0 to 100) and `lead N`
+(the playback lead in milliseconds, from 10 to 200: the audio is sent that far ahead of
+real time, 60 ms unless it is changed; the streams being played follow at once). `include/ipc.h` is the reference.
 
 ## Tests
 

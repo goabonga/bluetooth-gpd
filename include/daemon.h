@@ -48,6 +48,7 @@ struct bgpd_daemon {
 	struct bgpd_daemon_audio audios[BGPD_DAEMON_AUDIOS];
 	size_t last_audio; /* index of the audio device connected last */
 	struct bgpd_streams streams;
+	unsigned int lead_ms; /* playback lead of every audio device */
 	struct bgpd_ipc_server ipc;
 };
 
@@ -67,6 +68,15 @@ int bgpd_daemon_listen(struct bgpd_daemon *daemon, const char *path);
 int bgpd_daemon_listen_streams(struct bgpd_daemon *daemon,
 			       const char *audio_path,
 			       const char *capture_path);
+
+/*
+ * Sets the playback lead of the audio devices, connected or not yet (see
+ * bgpd_audio_set_lead()): streams being played follow at once. It is
+ * BGPD_LEAD_DEFAULT_MS until then, and interfaces change it with the "lead"
+ * command.
+ */
+void bgpd_daemon_set_lead(struct bgpd_daemon *daemon,
+			  unsigned int milliseconds);
 
 /*
  * Reads the management socket, serves the interfaces, then advances every
