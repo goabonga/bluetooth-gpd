@@ -248,7 +248,8 @@ void bgpd_ui_draw(struct bgpd_ui *ui)
 	ctui_put(2, 2, COLS - 4, line, ctui_attr(CTUI_PAIR_HEADING, true));
 	if (m->audio_count > 0) {
 		static const char *const states[] = {"connecting", "ready",
-						     "streaming"};
+						     "streaming",
+						     "suspended by the device"};
 		size_t used = (size_t)snprintf(line, sizeof(line), "Audio:");
 
 		for (size_t i = 0; i < m->audio_count && used < sizeof(line);
