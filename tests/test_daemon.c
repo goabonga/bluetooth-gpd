@@ -74,6 +74,17 @@ static void command(struct bgpd_ipc_client *client, struct bgpd_daemon *daemon,
 	}
 }
 
+/* Lets the daemon work and the interface receive its state. */
+static void settle(struct bgpd_ipc_client *client, struct bgpd_daemon *daemon,
+		   struct bgpd_mgmt *mirror)
+{
+	for (int i = 0; i < 5; i++) {
+		usleep(5000);
+		bgpd_daemon_poll(daemon);
+		bgpd_ipc_poll(client, mirror);
+	}
+}
+
 static int connect_to(const char *path)
 {
 	struct sockaddr_un address = {.sun_family = AF_UNIX};
@@ -198,6 +209,68 @@ static void test_audio_devices(struct bgpd_ipc_client *client,
 		greet(third, "BGPDPCM2", address[0]);
 		CHECK(told_rate(daemon, third) == 0); /* already playing */
 		close(third);
+	}
+	/*
+	 * The first device suspends its stream: the interfaces are told, and
+	 * the audio of its client waits instead of starting the stream.
+	 */
+	{
+		const uint8_t suspend[3] = {0x10, 0x09, 0x04};
+		static const int16_t pcm[2 * 441];
+		struct bgpd_daemon_audio *held = &daemon->audios[0];
+		int sink = fake_pairs[0][1];
+		uint8_t pdu[64];
+		ssize_t n;
+
+		while (read(sink, pdu, sizeof(pdu)) > 0)
+			;
+		held->audio.avdtp.state = BGPD_AVDTP_STREAMING;
+		CHECK(write(sink, suspend, sizeof(suspend)) ==
+		      (ssize_t)sizeof(suspend));
+		CHECK(write(stream, pcm, sizeof(pcm)) == (ssize_t)sizeof(pcm));
+		settle(client, daemon, mirror);
+		CHECK(read(sink, pdu, sizeof(pdu)) == 2 && pdu[0] == 0x12 &&
+		      pdu[1] == 0x09);
+		CHECK(mirror->audio[0].state == BGPD_AUDIO_SUSPENDED);
+		CHECK(strstr(mirror->status, "suspended the audio") != NULL);
+		CHECK(held->audio.avdtp.state == BGPD_AVDTP_READY &&
+		      held->audio.ring_used > 0);
+		CHECK(read(sink, pdu, sizeof(pdu)) < 0);
+
+		/* Its microphone closes: the stream is started again. */
+		held->voice.state = BGPD_VOICE_STREAMING;
+		settle(client, daemon, mirror);
+		CHECK(held->voice.state == BGPD_VOICE_IDLE);
+		CHECK(held->audio.avdtp.state == BGPD_AVDTP_STARTING);
+		n = read(sink, pdu, sizeof(pdu));
+		CHECK(n == 3 && pdu[1] == 0x07);
+		CHECK(mirror->audio[0].state == BGPD_AUDIO_READY);
+	}
+	/*
+	 * Without a microphone in use, a new client or a test tone starts the
+	 * stream the device suspended.
+	 */
+	{
+		struct bgpd_daemon_audio *held = &daemon->audios[1];
+		int again;
+
+		held->audio.avdtp.state = BGPD_AVDTP_READY;
+		held->audio.avdtp.sink_suspended = true;
+		settle(client, daemon, mirror);
+		CHECK(held->audio.client < 0 && held->audio.tone_ms > 0);
+		CHECK(held->audio.avdtp.state == BGPD_AVDTP_READY);
+		CHECK(mirror->audio[1].state == BGPD_AUDIO_SUSPENDED);
+		again = connect_to(playback);
+		greet(again, "BGPDPCM2", address[1]);
+		CHECK(told_rate(daemon, again) == 44100);
+		settle(client, daemon, mirror);
+		CHECK(held->audio.avdtp.state == BGPD_AVDTP_STARTING);
+		close(again);
+
+		held->audio.avdtp.state = BGPD_AVDTP_READY;
+		held->audio.avdtp.sink_suspended = true;
+		command(client, daemon, mirror, BGPD_IPC_TONE, address[1]);
+		CHECK(held->audio.avdtp.state == BGPD_AVDTP_STARTING);
 	}
 	/* A device that is not in use is refused, and so is a microphone with
 	 * no headset to reach. */

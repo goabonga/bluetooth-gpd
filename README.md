@@ -141,8 +141,12 @@ signed 16-bit little-endian stereo PCM, which the daemon encodes and sends at
 the speed of the stream. The PCM cannot be opened until the device is
 connected (`c` in the interface), and it has only that rate: `plug` converts
 the rest. The stream is suspended once the client has left and its audio has
-been played. A program such as `mixer-daemon` can use `bluetooth_out` as its
-output PCM.
+been played. The device can suspend the stream itself: the interface then
+shows it as `suspended by the device` and the client waits, its audio kept,
+until the device starts the stream again. The daemon starts it again itself
+when the headset microphone is closed, and for a new client or a test tone
+while the microphone is not in use. A program such as `mixer-daemon` can use
+`bluetooth_out` as its output PCM.
 
 Pairing prompts (confirmation code, PIN of 1 to 16 characters, passkey of up
 to 6 digits) open a dialog in the interface. A device that starts the pairing
@@ -174,7 +178,10 @@ the address of the device and a newline as for playback, receives the sample
 rate (4 bytes, little-endian; 0 when there is no headset or the link failed)
 and then the PCM. Calls and the earpiece are
 not handled: the sound still plays through the A2DP stream, and some
-headsets lower its quality or pause it while the voice link is open.
+headsets lower its quality or pause it while the voice link is open. When
+the headset suspends the stream for that, playback waits and returns where
+it stopped once the PCM is closed; a headset that lowers the quality or
+mutes the stream without suspending it is not detected.
 
 ## Control protocol
 
@@ -184,7 +191,8 @@ of its state whenever it changes: tab-separated records `state`, `adapter`,
 `status`, `warning`, `prompt`, one `device` per device
 (`ADDR14 flags rssi name`, the address being 14 hexadecimal digits: six
 little-endian bytes and the type), one `audio` record per
-audio device in use (`ADDR14 connecting|ready|streaming volume name`, the
+audio device in use (`ADDR14 connecting|ready|streaming|suspended volume name`,
+`suspended` being a stream the device suspended itself and the
 volume being 0 to 100, or -1 when unknown) and `end`. A snapshot replaces the previous one. The client sends one
 command per line: `scan`, `power`, `adapter`, `visible`, `cancel`,
 `accept [input]`, `reject`, `pair`, `connect`, `disconnect`, `unpair` and `tone`
