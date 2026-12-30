@@ -68,6 +68,7 @@ static struct bgpd_daemon_audio *open_audio(struct bgpd_daemon *daemon,
 		if (bgpd_audio_connect(&a->audio, d->addr, d->name) < 0)
 			return NULL;
 		a->used = true;
+		a->battery = -1;
 		bgpd_voice_target(&a->voice, d->addr, d->name);
 		daemon->last_audio = i;
 		return a;
@@ -322,6 +323,7 @@ static void publish_audio(struct bgpd_daemon *daemon)
 		snprintf(info->name, sizeof(info->name), "%s",
 			 audio->avdtp.name);
 		info->volume = (int)audio->volume;
+		info->battery = daemon->audios[i].battery;
 		if (audio->avdtp.state == BGPD_AVDTP_STREAMING)
 			info->state = BGPD_AUDIO_STREAMING;
 		else if (audio->avdtp.state >= BGPD_AVDTP_READY)
@@ -379,6 +381,9 @@ void bgpd_daemon_poll(struct bgpd_daemon *daemon)
 			continue;
 		bgpd_audio_poll(&a->audio);
 		bgpd_voice_poll(&a->voice);
+		/* The level outlives the hands-free link that reported it. */
+		if (a->voice.hfp.battery >= 0)
+			a->battery = a->voice.hfp.battery;
 		if (a->audio.changed) {
 			a->audio.changed = false;
 			snprintf(m->status, sizeof(m->status), "%s",

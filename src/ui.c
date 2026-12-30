@@ -252,12 +252,18 @@ void bgpd_ui_draw(struct bgpd_ui *ui)
 		size_t used = (size_t)snprintf(line, sizeof(line), "Audio:");
 
 		for (size_t i = 0; i < m->audio_count && used < sizeof(line);
-		     i++)
+		     i++) {
 			used += (size_t)snprintf(
 			    line + used, sizeof(line) - used,
 			    "%s %.24s %s %d%%", i > 0 ? "  |" : "",
 			    m->audio[i].name, states[m->audio[i].state],
 			    m->audio[i].volume);
+			/* Only a device that reported it has a level. */
+			if (m->audio[i].battery >= 0 && used < sizeof(line))
+				used += (size_t)snprintf(
+				    line + used, sizeof(line) - used,
+				    ", battery %d%%", m->audio[i].battery);
+		}
 		ctui_put(3, 2, COLS - 4, line,
 			 ctui_attr(CTUI_PAIR_MUTED, false));
 	}

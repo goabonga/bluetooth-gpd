@@ -108,6 +108,24 @@ device when it has an absolute volume (AVRCP), and the buttons of the device
 then update the volume shown; otherwise the daemon applies it before the
 encoding, as a gain from -50 dB at 1 % to silence at 0.
 
+The playback buttons of a headset or speaker (the AVRCP pass through
+commands play, pause, stop, forward and backward) become media keys: once
+the control channel of the device is open, the daemon creates an input
+device named `Bluetooth media keys` through `/dev/uhid`, a consumer control
+that reports Play, Play/Pause (for pause), Stop, Scan Next Track and Scan
+Previous Track, which the kernel turns into `KEY_PLAY`, `KEY_PLAYPAUSE`,
+`KEY_STOPCD`, `KEY_NEXTSONG` and `KEY_PREVIOUSSONG` for the desktop or a
+key daemon to bind. A button whose release does not come within two seconds
+is released. The other buttons are answered "not implemented", and so are
+these when `/dev/uhid` cannot be opened.
+
+The battery level of a headset is shown next to its volume once the headset
+has reported it. It does so on its hands-free link, with the Apple accessory
+commands (`AT+XAPL`, then `AT+IPHONEACCEV`, ten levels) or with the battery
+indicator of HFP 1.7 (`AT+BIND`, then `AT+BIEV=2,<0-100>`), and the daemon
+only opens that link for the microphone (see below): the level is the last
+one reported while recording, kept until the device is disconnected.
+
 ## Playing audio
 
 Applications play through the ALSA PCM `bluetooth_out` (`make install`
@@ -185,7 +203,10 @@ of its state whenever it changes: tab-separated records `state`, `adapter`,
 (`ADDR14 flags rssi name`, the address being 14 hexadecimal digits: six
 little-endian bytes and the type), one `audio` record per
 audio device in use (`ADDR14 connecting|ready|streaming volume name`, the
-volume being 0 to 100, or -1 when unknown) and `end`. A snapshot replaces the previous one. The client sends one
+volume being 0 to 100, or -1 when unknown), followed by a `battery` record
+(`ADDR14 level`, 0 to 100) only when that device reported its battery level,
+and `end`. The `bluetooth` interface of a version that did not know the
+`battery` record refuses a snapshot that has one. A snapshot replaces the previous one. The client sends one
 command per line: `scan`, `power`, `adapter`, `visible`, `cancel`,
 `accept [input]`, `reject`, `pair`, `connect`, `disconnect`, `unpair` and `tone`
 followed by an address, and `volume ADDR14 N` (N from 0 to 100). `include/ipc.h` is the reference.

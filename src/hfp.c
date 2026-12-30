@@ -21,12 +21,21 @@
 
 #define CONNECT_TIMEOUT_MS 15000U
 #define SLC_TIMEOUT_MS 15000U
+#define BIND_TIMEOUT_MS 5000U
 
 /* Features of the headset (AT+BRSF) and of this audio gateway. */
 #define HF_CODEC_NEGOTIATION (1U << 7U)
+#define HF_INDICATORS (1U << 8U)
 #define AG_CODEC_NEGOTIATION (1U << 9U)
+#define AG_INDICATORS (1U << 10U)
+/* Hands-free indicators: only the battery level, 0 to 100, is followed. */
+#define INDICATOR_BATTERY 2
 #define GAIN_MAX 15U
 #define GAIN_NONE ((unsigned int)-1)
+/* Apple accessory commands: the feature and the key of the battery level. */
+#define XAPL_BATTERY (1U << 1U)
+#define ACCEV_BATTERY 1
+#define ACCEV_BATTERY_MAX 9
 
 struct sockaddr_rc {
 	sa_family_t family;
@@ -87,6 +96,7 @@ void bgpd_hfp_init(struct bgpd_hfp *h)
 	memset(h, 0, sizeof(*h));
 	h->fd = -1;
 	h->speaker = h->microphone = GAIN_NONE;
+	h->battery = -1;
 	h->open_channel = open_rfcomm;
 	bgpd_sdp_init(&h->sdp);
 }
@@ -103,10 +113,12 @@ void bgpd_hfp_close(struct bgpd_hfp *h)
 	h->fd = -1;
 	bgpd_sdp_close(&h->sdp);
 	h->state = BGPD_HFP_IDLE;
+	h->bind_deadline = 0;
 	h->used = 0;
 	h->features = 0;
 	h->msbc = h->codec_selected = false;
 	h->speaker = h->microphone = GAIN_NONE;
+	h->battery = -1;
 }
 
 enum bgpd_hfp_codec bgpd_hfp_codec(const struct bgpd_hfp *h)
@@ -183,6 +195,55 @@ static long argument(const char *text)
 	return end != text && errno == 0 ? value : -1;
 }
 
+/* The service level connection is established. */
+static void ready(struct bgpd_hfp *h)
+{
+	h->state = BGPD_HFP_READY;
+	h->deadline = h->bind_deadline = 0;
+	say(h, "Hands-free ready with %s (%s)", h->name,
+	    bgpd_hfp_codec(h) == BGPD_HFP_MSBC ? "wide band" : "narrow band");
+}
+
+/* Reads the next number of a comma-separated list; false when there is none. */
+static bool next_number(const char **text, long *value)
+{
+	char *end;
+
+	errno = 0;
+	*value = strtol(*text, &end, 10);
+	if (end == *text || errno != 0 || *value < 0 ||
+	    (*end != ',' && *end != '\0'))
+		return false;
+	*text = *end == ',' ? end + 1 : end;
+	return true;
+}
+
+/*
+ * AT+IPHONEACCEV=count,key,value,...: the state of an Apple accessory. Key
+ * 1 is its battery level, from 0 to 9. Returns false when it is malformed.
+ */
+static bool on_accessory_event(struct bgpd_hfp *h, const char *list)
+{
+	long count, key, value;
+	int battery = h->battery;
+
+	if (!next_number(&list, &count) || count < 1)
+		return false;
+	for (long i = 0; i < count; i++) {
+		if (!next_number(&list, &key) || !next_number(&list, &value))
+			return false;
+		if (key != ACCEV_BATTERY)
+			continue;
+		if (value > ACCEV_BATTERY_MAX)
+			value = ACCEV_BATTERY_MAX;
+		battery = (int)(value + 1) * 10;
+	}
+	if (*list != '\0')
+		return false;
+	h->battery = battery;
+	return true;
+}
+
 static void on_command(struct bgpd_hfp *h, const char *at)
 {
 	long value;
@@ -192,9 +253,12 @@ static void on_command(struct bgpd_hfp *h, const char *at)
 		value = argument(at + 8);
 		h->features = value >= 0 ? (unsigned int)value : 0;
 		rc = reply(h, "\r\n+BRSF: %u\r\n" OK,
-			   (h->features & HF_CODEC_NEGOTIATION) != 0
-			       ? AG_CODEC_NEGOTIATION
-			       : 0U);
+			   ((h->features & HF_CODEC_NEGOTIATION) != 0
+				? AG_CODEC_NEGOTIATION
+				: 0U) |
+			       ((h->features & HF_INDICATORS) != 0
+				    ? AG_INDICATORS
+				    : 0U));
 	} else if (strncmp(at, "AT+BAC=", 7) == 0) {
 		h->msbc = false;
 		for (const char *c = at + 7; c != NULL; c = strchr(c, ',')) {
@@ -213,12 +277,33 @@ static void on_command(struct bgpd_hfp *h, const char *at)
 		rc = reply(h, "\r\n+CIND: 1,0,0,0,5,0,5\r\n" OK);
 	} else if (strncmp(at, "AT+CMER=", 8) == 0) {
 		rc = reply(h, OK);
-		if (h->state == BGPD_HFP_SLC) {
-			h->state = BGPD_HFP_READY;
-			h->deadline = 0;
-			say(h, "Hands-free ready with %s (%s)", h->name,
-			    bgpd_hfp_codec(h) == BGPD_HFP_MSBC ? "wide band"
-							       : "narrow band");
+		/*
+		 * A headset with indicators goes on with AT+BIND: the
+		 * connection is established once it has read them, or
+		 * after a while when it never does.
+		 */
+		if (h->state == BGPD_HFP_SLC &&
+		    (h->features & HF_INDICATORS) != 0)
+			h->bind_deadline = now_ms() + BIND_TIMEOUT_MS;
+		else if (h->state == BGPD_HFP_SLC)
+			ready(h);
+	} else if (strcmp(at, "AT+BIND=?") == 0) {
+		rc = reply(h, "\r\n+BIND: (%d)\r\n" OK, INDICATOR_BATTERY);
+	} else if (strcmp(at, "AT+BIND?") == 0) {
+		rc = reply(h, "\r\n+BIND: %d,1\r\n" OK, INDICATOR_BATTERY);
+		if (h->state == BGPD_HFP_SLC && h->bind_deadline != 0)
+			ready(h);
+	} else if (strncmp(at, "AT+BIEV=", 8) == 0) {
+		const char *list = at + 8;
+		long indicator;
+
+		if (next_number(&list, &indicator) &&
+		    next_number(&list, &value) && *list == '\0' &&
+		    indicator == INDICATOR_BATTERY && value <= 100) {
+			h->battery = (int)value;
+			rc = reply(h, OK);
+		} else {
+			rc = reply(h, ERROR_REPLY);
 		}
 	} else if (strncmp(at, "AT+VGS=", 7) == 0 ||
 		   strncmp(at, "AT+VGM=", 7) == 0) {
@@ -244,8 +329,22 @@ static void on_command(struct bgpd_hfp *h, const char *at)
 		   strncmp(at, "AT+CLIP=", 8) == 0 ||
 		   strncmp(at, "AT+CCWA=", 8) == 0 ||
 		   strcmp(at, "AT+CHLD=?") == 0 ||
-		   strncmp(at, "AT+XAPL=", 8) == 0) {
+		   strncmp(at, "AT+BIND=", 8) == 0) {
+		/* AT+BIND= lists the indicators of the headset. */
 		rc = reply(h, OK);
+	} else if (strncmp(at, "AT+XAPL=", 8) == 0) {
+		/* vendor-product-version,features: battery reports wanted. */
+		const char *features = strrchr(at, ',');
+
+		value = features != NULL ? argument(features + 1) : -1;
+		if (value >= 0 && ((unsigned long)value & XAPL_BATTERY) != 0)
+			rc = reply(h, "\r\n+XAPL=iPhone,%u\r\n" OK,
+				   XAPL_BATTERY);
+		else
+			rc = reply(h, OK);
+	} else if (strncmp(at, "AT+IPHONEACCEV=", 15) == 0) {
+		rc =
+		    reply(h, on_accessory_event(h, at + 15) ? OK : ERROR_REPLY);
 	} else {
 		rc = reply(h, ERROR_REPLY);
 	}
@@ -350,6 +449,10 @@ void bgpd_hfp_poll(struct bgpd_hfp *h)
 		}
 		receive(h, data, (size_t)n);
 	}
+	/* The headset never read the indicators: go on without them. */
+	if (h->state == BGPD_HFP_SLC && h->bind_deadline != 0 &&
+	    now_ms() > h->bind_deadline)
+		ready(h);
 	if (h->state != BGPD_HFP_IDLE && h->state != BGPD_HFP_READY &&
 	    h->deadline != 0 && now_ms() > h->deadline)
 		fail(h, "The headset did not complete the hands-free setup");

@@ -36,6 +36,7 @@ struct bgpd_daemon_slot {
 /* A Classic audio device in use: its stream and its microphone. */
 struct bgpd_daemon_audio {
 	bool used;
+	int battery; /* the last level its hands-free link gave, or -1 */
 	struct bgpd_audio audio;
 	struct bgpd_voice voice;
 };

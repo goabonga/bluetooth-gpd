@@ -138,6 +138,10 @@ size_t bgpd_ipc_snapshot(const struct bgpd_mgmt *m, char *out, size_t size)
 		clean(info->name, name, sizeof(name));
 		put(&o, "audio\t%s\t%s\t%d\t%s\n", address, states[info->state],
 		    info->volume, name);
+		/* Only when the device reported it: older readers know of no
+		 * such record. */
+		if (info->battery >= 0)
+			put(&o, "battery\t%s\t%d\n", address, info->battery);
 	}
 	put(&o, "end\n");
 	return o.full ? 0 : o.used;
@@ -178,6 +182,7 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 	size_t count = 0;
 	bool state = false, ended = false;
 	size_t audios = 0;
+	uint8_t last_audio[BGPD_ADDR_SIZE] = {0};
 
 	if (apply) {
 		m->devices.count = 0;
@@ -277,6 +282,7 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 				return -1;
 			if (++audios > BGPD_MAX_AUDIO)
 				return -1;
+			memcpy(last_audio, addr, BGPD_ADDR_SIZE);
 			if (apply) {
 				struct bgpd_audio_info *info =
 				    &m->audio[m->audio_count++];
@@ -285,9 +291,21 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 				memcpy(info->addr, addr, BGPD_ADDR_SIZE);
 				info->state = (enum bgpd_audio_state)state;
 				info->volume = (int)v[0];
+				info->battery = -1;
 				snprintf(info->name, sizeof(info->name), "%s",
 					 f[4]);
 			}
+		} else if (strcmp(f[0], "battery") == 0 && n == 3) {
+			uint8_t addr[BGPD_ADDR_SIZE];
+
+			/* It completes the audio record right before it. */
+			if (audios == 0 || !unhex(f[1], addr) ||
+			    memcmp(addr, last_audio, BGPD_ADDR_SIZE) != 0 ||
+			    !number(f[2], 0, 100, &v[0]))
+				return -1;
+			if (apply)
+				m->audio[m->audio_count - 1].battery =
+				    (int)v[0];
 		} else if (strcmp(f[0], "end") == 0 && n == 1) {
 			ended = true;
 		} else {

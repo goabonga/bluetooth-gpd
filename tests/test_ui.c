@@ -197,6 +197,22 @@ static void test_client(const char *program)
 	type("s");
 	CHECK(received_count == 1 && received[0].kind == BGPD_IPC_SCAN);
 
+	/* An audio device, then the battery level it reports. */
+	daemon_state.audio_count = 1;
+	daemon_state.audio[0] =
+	    (struct bgpd_audio_info){.active = true,
+				     .addr = {9, 9, 9, 9, 9, 9, 0},
+				     .state = BGPD_AUDIO_READY,
+				     .volume = 40,
+				     .battery = -1};
+	snprintf(daemon_state.audio[0].name, sizeof(daemon_state.audio[0].name),
+		 "Headset");
+	CHECK(seen("Headset ready 40%"));
+	CHECK(strstr(screen, "battery") == NULL);
+	daemon_state.audio[0].battery = 70;
+	CHECK(seen("battery 70%"));
+	daemon_state.audio_count = 0;
+
 	daemon_state.prompt_kind = BGPD_PROMPT_PIN;
 	snprintf(daemon_state.prompt, sizeof(daemon_state.prompt),
 		 "Enter the PIN of the keyboard");

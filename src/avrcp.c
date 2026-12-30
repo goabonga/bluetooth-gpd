@@ -4,6 +4,8 @@
 #include "avrcp.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <linux/uhid.h>
 #include <poll.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -17,6 +19,7 @@
 #define BT_SECURITY_OPTION 4
 #define BT_SECURITY_MEDIUM 2
 #define AVCTP_PSM 23
+#define BUS_BLUETOOTH_ID 0x05
 
 #define CONNECT_TIMEOUT_MS 15000U
 #define ANSWER_TIMEOUT_MS 4000U
@@ -47,6 +50,10 @@ struct bt_security_option {
 #define CTYPE_INTERIM 0x0fU
 #define SUBUNIT_PANEL 0x48U
 #define OPCODE_VENDOR 0x00U
+/* Pass through: the operation, with a bit set when the button is released. */
+#define OPCODE_PASS_THROUGH 0x7cU
+#define BUTTON_RELEASED 0x80U
+#define BUTTON_TIMEOUT_MS 2000U
 /* Bluetooth SIG company id, then the AVRCP PDU and its parameters. */
 #define PDU_REGISTER_NOTIFICATION 0x31U
 #define PDU_SET_ABSOLUTE_VOLUME 0x50U
@@ -63,6 +70,24 @@ static uint64_t now_ms(void)
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint64_t)ts.tv_sec * 1000U + (uint64_t)ts.tv_nsec / 1000000U;
 }
+
+/*
+ * The playback buttons, in the order of the bits of the input report, and
+ * the consumer usage each one is. Pause is sent as Play/Pause: the kernel
+ * maps the Pause usage to the Pause key of a keyboard, which no media
+ * player listens to.
+ */
+static const struct {
+	uint8_t operation, usage;
+} buttons[] = {
+    {0x44, 0xb0}, /* play: Play */
+    {0x46, 0xcd}, /* pause: Play/Pause */
+    {0x45, 0xb7}, /* stop: Stop */
+    {0x4b, 0xb5}, /* forward: Scan Next Track */
+    {0x4c, 0xb6}, /* backward: Scan Previous Track */
+};
+
+#define BUTTONS (sizeof(buttons) / sizeof(buttons[0]))
 
 static int open_l2cap(const uint8_t addr[BGPD_ADDR_SIZE])
 {
@@ -90,9 +115,106 @@ static int open_l2cap(const uint8_t addr[BGPD_ADDR_SIZE])
 void bgpd_avrcp_init(struct bgpd_avrcp *a)
 {
 	memset(a, 0, sizeof(*a));
-	a->fd = -1;
+	a->fd = a->uhid = -1;
 	a->volume = -1;
 	a->open_channel = open_l2cap;
+	a->uhid_path = "/dev/uhid";
+}
+
+/*
+ * Creates the input device of the buttons: a consumer control whose report
+ * is one byte, a bit for each button. Without it the buttons stay "not
+ * implemented"; the volume does not depend on it.
+ */
+static void create_keys(struct bgpd_avrcp *a)
+{
+	struct uhid_event ev;
+	uint8_t *d;
+	size_t size = 0;
+	ssize_t n;
+
+	a->uhid = open(a->uhid_path, (int)(O_RDWR | O_CLOEXEC | O_NONBLOCK));
+	if (a->uhid < 0)
+		return;
+	memset(&ev, 0, sizeof(ev));
+	ev.type = UHID_CREATE2;
+	snprintf((char *)ev.u.create2.name, sizeof(ev.u.create2.name),
+		 "Bluetooth media keys");
+	bgpd_address_format(a->addr, (char *)ev.u.create2.uniq);
+	ev.u.create2.bus = BUS_BLUETOOTH_ID;
+	d = ev.u.create2.rd_data;
+	d[size++] = 0x05; /* usage page: consumer */
+	d[size++] = 0x0c;
+	d[size++] = 0x09; /* usage: consumer control */
+	d[size++] = 0x01;
+	d[size++] = 0xa1; /* collection: application */
+	d[size++] = 0x01;
+	d[size++] = 0x15; /* logical minimum 0 */
+	d[size++] = 0x00;
+	d[size++] = 0x25; /* logical maximum 1 */
+	d[size++] = 0x01;
+	d[size++] = 0x75; /* report size: 1 bit */
+	d[size++] = 0x01;
+	d[size++] = 0x95; /* report count: one for each button */
+	d[size++] = (uint8_t)BUTTONS;
+	for (size_t i = 0; i < BUTTONS; i++) {
+		d[size++] = 0x09; /* usage */
+		d[size++] = buttons[i].usage;
+	}
+	d[size++] = 0x81; /* input: data, variable, absolute */
+	d[size++] = 0x02;
+	d[size++] = 0x95; /* report count: the rest of the byte */
+	d[size++] = (uint8_t)(8U - BUTTONS);
+	d[size++] = 0x81; /* input: constant */
+	d[size++] = 0x01;
+	d[size++] = 0xc0; /* end of the collection */
+	ev.u.create2.rd_size = (uint16_t)size;
+	do {
+		n = write(a->uhid, &ev, sizeof(ev));
+	} while (n < 0 && errno == EINTR);
+	if (n != (ssize_t)sizeof(ev)) {
+		close(a->uhid);
+		a->uhid = -1;
+	}
+}
+
+/* Sends the state of the buttons; false when the input device is gone. */
+static bool send_keys(struct bgpd_avrcp *a)
+{
+	struct uhid_event ev;
+	ssize_t n;
+
+	if (a->uhid < 0)
+		return false;
+	memset(&ev, 0, sizeof(ev));
+	ev.type = UHID_INPUT2;
+	ev.u.input2.size = 1;
+	ev.u.input2.data[0] = a->keys;
+	do {
+		n = write(a->uhid, &ev, sizeof(ev));
+	} while (n < 0 && errno == EINTR);
+	if (n == (ssize_t)sizeof(ev) || (n < 0 && errno == EAGAIN))
+		return true;
+	close(a->uhid);
+	a->uhid = -1;
+	return false;
+}
+
+static void destroy_keys(struct bgpd_avrcp *a)
+{
+	if (a->uhid >= 0) {
+		struct uhid_event ev;
+		ssize_t written;
+
+		memset(&ev, 0, sizeof(ev));
+		ev.type = UHID_DESTROY;
+		written = write(a->uhid, &ev, sizeof(ev));
+		(void)written; /* the device goes away with the descriptor */
+		close(a->uhid);
+	}
+	a->uhid = -1;
+	a->keys = 0;
+	a->key_deadline = 0;
 }
 
 bool bgpd_avrcp_active(const struct bgpd_avrcp *a)
@@ -105,6 +227,7 @@ void bgpd_avrcp_close(struct bgpd_avrcp *a)
 	if (a->fd >= 0)
 		close(a->fd);
 	a->fd = -1;
+	destroy_keys(a);
 	a->state = BGPD_AVRCP_IDLE;
 	if (a->supported || a->volume >= 0)
 		a->changed = true;
@@ -225,7 +348,34 @@ static void on_response(struct bgpd_avrcp *a, uint8_t ctype, uint8_t pdu,
 	}
 }
 
-/* A command of the device: nothing is implemented, say so. */
+/*
+ * A playback button was pressed or released. Returns false when it is not
+ * one of ours, or when there is no input device to pass it to.
+ */
+static bool on_button(struct bgpd_avrcp *a, uint8_t operand)
+{
+	uint8_t operation = (uint8_t)(operand & (uint8_t)~BUTTON_RELEASED);
+
+	for (size_t i = 0; i < BUTTONS; i++) {
+		uint8_t bit = (uint8_t)(1U << i);
+
+		if (buttons[i].operation != operation)
+			continue;
+		if ((operand & BUTTON_RELEASED) != 0)
+			a->keys = (uint8_t)(a->keys & (uint8_t)~bit);
+		else
+			a->keys = (uint8_t)(a->keys | bit);
+		a->key_deadline =
+		    a->keys != 0 ? now_ms() + BUTTON_TIMEOUT_MS : 0;
+		return send_keys(a);
+	}
+	return false;
+}
+
+/*
+ * A command of the device: its playback buttons are accepted, the rest is
+ * not implemented.
+ */
 static void on_command(struct bgpd_avrcp *a, const uint8_t *packet, size_t size)
 {
 	uint8_t reply[64];
@@ -236,6 +386,12 @@ static void on_command(struct bgpd_avrcp *a, const uint8_t *packet, size_t size)
 	memcpy(reply, packet, size);
 	reply[0] = (uint8_t)(reply[0] | AVCTP_RESPONSE);
 	reply[HEADER_SIZE] = CTYPE_NOT_IMPLEMENTED;
+	if ((packet[HEADER_SIZE] & 0x0fU) == CTYPE_CONTROL &&
+	    packet[HEADER_SIZE + 1] == SUBUNIT_PANEL &&
+	    packet[HEADER_SIZE + 2] == OPCODE_PASS_THROUGH &&
+	    size > HEADER_SIZE + AVC_HEADER &&
+	    on_button(a, packet[HEADER_SIZE + AVC_HEADER]))
+		reply[HEADER_SIZE] = CTYPE_ACCEPTED;
 	n = write(a->fd, reply, size);
 	(void)n;
 }
@@ -265,6 +421,15 @@ static void on_packet(struct bgpd_avrcp *a, const uint8_t *p, size_t size)
 		on_response(a, p[HEADER_SIZE] & 0x0fU, vendor[3],
 			    vendor + VENDOR_PREFIX, length);
 	}
+}
+
+/* The requests of the input device are not answered; just keep it quiet. */
+static void drain_keys(struct bgpd_avrcp *a)
+{
+	struct uhid_event ev;
+
+	while (a->uhid >= 0 && read(a->uhid, &ev, sizeof(ev)) > 0)
+		;
 }
 
 int bgpd_avrcp_set_volume(struct bgpd_avrcp *a, unsigned int percent)
@@ -301,6 +466,7 @@ void bgpd_avrcp_poll(struct bgpd_avrcp *a)
 				return;
 			}
 			a->state = BGPD_AVRCP_ACTIVE;
+			create_keys(a);
 			if (register_volume(a) < 0) {
 				bgpd_avrcp_close(a);
 				return;
@@ -324,6 +490,14 @@ void bgpd_avrcp_poll(struct bgpd_avrcp *a)
 		}
 		on_packet(a, packet, (size_t)n);
 	}
+	/* A button whose release never came is released. */
+	if (a->state == BGPD_AVRCP_ACTIVE && a->key_deadline != 0 &&
+	    now_ms() > a->key_deadline) {
+		a->keys = 0;
+		a->key_deadline = 0;
+		send_keys(a);
+	}
+	drain_keys(a);
 	/* No answer to the registration: the device has no absolute volume. */
 	if (a->state == BGPD_AVRCP_ACTIVE && a->deadline != 0 &&
 	    now_ms() > a->deadline)

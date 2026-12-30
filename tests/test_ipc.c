@@ -47,11 +47,13 @@ static void fill(struct bgpd_mgmt *m)
 	memcpy(m->audio[0].addr, remote, BGPD_ADDR_SIZE);
 	m->audio[0].state = BGPD_AUDIO_STREAMING;
 	m->audio[0].volume = 35;
+	m->audio[0].battery = 70;
 	snprintf(m->audio[0].name, sizeof(m->audio[0].name), "Head\tset");
 	m->audio[1].active = true;
 	memcpy(m->audio[1].addr, other_audio, BGPD_ADDR_SIZE);
 	m->audio[1].state = BGPD_AUDIO_READY;
 	m->audio[1].volume = -1;
+	m->audio[1].battery = -1;
 	snprintf(m->audio[1].name, sizeof(m->audio[1].name), "Speaker");
 	d = bgpd_devices_get(&m->devices, remote);
 	if (d == NULL)
@@ -104,6 +106,22 @@ static void test_round_trip(void)
 	CHECK(b->audio[1].state == BGPD_AUDIO_READY &&
 	      b->audio[1].volume == -1);
 	CHECK(strcmp(b->audio[1].name, "Speaker") == 0);
+	/* The battery level is a record of its own, only when it is known. */
+	CHECK(b->audio[0].battery == 70 && b->audio[1].battery == -1);
+	CHECK(strstr(snapshot, "\tHead set\nbattery\t55443322110001\t70\n"
+			       "audio\t") != NULL);
+	CHECK(strstr(strstr(snapshot, "battery") + 1, "battery") == NULL);
+	a->audio[0].battery = 0;
+	a->audio[1].battery = 100;
+	CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
+	CHECK(bgpd_ipc_apply(b, snapshot) == 0);
+	CHECK(b->audio[0].battery == 0 && b->audio[1].battery == 100);
+	/* A snapshot without the record, as before it existed, is read. */
+	a->audio[0].battery = a->audio[1].battery = -1;
+	CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
+	CHECK(strstr(snapshot, "battery") == NULL);
+	CHECK(bgpd_ipc_apply(b, snapshot) == 0 && b->audio_count == 2);
+	CHECK(b->audio[0].battery == -1 && b->audio[1].battery == -1);
 
 	/* A new snapshot replaces the devices and the audio device. */
 	a->devices.count = 0;
@@ -135,6 +153,18 @@ static void test_malformed(void)
 	    "audio\t55443322110001\tplaying\t10\tx\n",
 	    "audio\t55443322110001\tready\t101\tx\n",
 	    "audio\t5544\tready\t10\tx\n",
+	    /* A battery level without its audio record, or out of range. */
+	    "battery\t55443322110001\t50\n",
+	    "audio\t55443322110001\tready\t10\tx\n"
+	    "battery\t55443322110000\t50\n",
+	    "audio\t55443322110001\tready\t10\tx\n"
+	    "battery\t55443322110001\t101\n",
+	    "audio\t55443322110001\tready\t10\tx\n"
+	    "battery\t55443322110001\t-1\n",
+	    "audio\t55443322110001\tready\t10\tx\n"
+	    "battery\t55443322110001\n",
+	    "audio\t55443322110001\tready\t10\tx\n"
+	    "battery\t55443322110001\t50\textra\n",
 	};
 	static const char *const bad_devices[] = {
 	    "device\t00\t0\t0\tx\n",

@@ -3,6 +3,8 @@
 
 #include "avrcp.h"
 
+#include <fcntl.h>
+#include <linux/uhid.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +28,9 @@ static const uint8_t headset[BGPD_ADDR_SIZE] = {
 
 static struct bgpd_avrcp a;
 static int peer, channel;
+/* A file stands for /dev/uhid: what the program writes to it is read back. */
+static char uhid_path[] = "/tmp/bgpd-avrcp-uhid-XXXXXX";
+static int uhid;
 static uint8_t frame[256];
 static ssize_t frame_size;
 
@@ -44,6 +49,8 @@ static void start(void)
 	peer = fds[1];
 	bgpd_avrcp_init(&a);
 	a.open_channel = open_channel;
+	a.uhid_path = uhid_path;
+	CHECK(ftruncate(uhid, 0) == 0 && lseek(uhid, 0, SEEK_SET) == 0);
 }
 
 /* The next command of the program, checked for its type and PDU. */
@@ -178,11 +185,163 @@ static void test_limits(void)
 	CHECK(!bgpd_avrcp_active(&a));
 }
 
+/* The next event the input device received, or 0 when there is none. */
+static struct uhid_event event;
+
+static unsigned int next_event(void)
+{
+	ssize_t n = read(uhid, &event, sizeof(event));
+
+	CHECK(n == 0 || n == (ssize_t)sizeof(event));
+	return n == (ssize_t)sizeof(event) ? event.type : 0;
+}
+
+/* A pass through command of the headset; returns the type of the answer. */
+static unsigned int button(uint8_t operand)
+{
+	const uint8_t command[] = {0x50, 0x11, 0x0e,	0x00,
+				   0x48, 0x7c, operand, 0x00};
+
+	CHECK(write(peer, command, sizeof(command)) ==
+	      (ssize_t)sizeof(command));
+	bgpd_avrcp_poll(&a);
+	frame_size = read(peer, frame, sizeof(frame));
+	CHECK(frame_size == (ssize_t)sizeof(command));
+	/* The answer is the command, marked as a response, with its type. */
+	CHECK(frame[0] == 0x52 && frame[1] == 0x11 && frame[2] == 0x0e);
+	CHECK(memcmp(frame + 4, command + 4, sizeof(command) - 4) == 0);
+	return frame[3];
+}
+
+/* The report the input device received for the last button. */
+static unsigned int report(void)
+{
+	if (next_event() != UHID_INPUT2 || event.u.input2.size != 1)
+		return 0xffffU;
+	return event.u.input2.data[0];
+}
+
+static void test_buttons(void)
+{
+	/* Consumer control: play, play/pause, stop, next, previous. */
+	static const uint8_t usages[] = {0xb0, 0xcd, 0xb7, 0xb5, 0xb6};
+	static const uint8_t operations[] = {0x44, 0x46, 0x45, 0x4b, 0x4c};
+	const uint8_t *map;
+
+	start();
+	CHECK(bgpd_avrcp_connect(&a, headset) == 0);
+	CHECK(next_event() == 0); /* no input device before the channel */
+	bgpd_avrcp_poll(&a);
+	expect(0x03, 0x31, 5);
+
+	/* The input device has one bit for each button. */
+	CHECK(next_event() == UHID_CREATE2);
+	CHECK(strcmp((char *)event.u.create2.name, "Bluetooth media keys") ==
+	      0);
+	CHECK(strcmp((char *)event.u.create2.uniq, "06:05:04:03:02:01") == 0);
+	CHECK(event.u.create2.bus == 0x05);
+	map = event.u.create2.rd_data;
+	CHECK(event.u.create2.rd_size == 31);
+	CHECK(map[0] == 0x05 && map[1] == 0x0c && map[2] == 0x09 &&
+	      map[3] == 0x01 && map[4] == 0xa1 && map[30] == 0xc0);
+	CHECK(map[12] == 0x95 && map[13] == 5);
+	for (size_t i = 0; i < 5; i++)
+		CHECK(map[14 + 2 * i] == 0x09 && map[15 + 2 * i] == usages[i]);
+	CHECK(map[24] == 0x81 && map[25] == 0x02);
+	CHECK(map[26] == 0x95 && map[27] == 3 && map[28] == 0x81 &&
+	      map[29] == 0x01);
+
+	/* Each button is accepted, pressed then released. */
+	for (size_t i = 0; i < 5; i++) {
+		CHECK(button(operations[i]) == 0x09);
+		CHECK(report() == 1U << i);
+		CHECK(button((uint8_t)(operations[i] | 0x80U)) == 0x09);
+		CHECK(report() == 0);
+	}
+
+	/* The other operations stay not implemented: volume up, rewind. */
+	CHECK(button(0x41) == 0x08);
+	CHECK(button(0x48) == 0x08);
+	CHECK(button(0xc8) == 0x08);
+	CHECK(next_event() == 0);
+
+	/* So does a button sent as a status request, or to another subunit. */
+	{
+		uint8_t command[] = {0x50, 0x11, 0x0e, 0x01,
+				     0x48, 0x7c, 0x44, 0x00};
+
+		CHECK(write(peer, command, sizeof(command)) ==
+		      (ssize_t)sizeof(command));
+		bgpd_avrcp_poll(&a);
+		CHECK(read(peer, frame, sizeof(frame)) ==
+		      (ssize_t)sizeof(command));
+		CHECK(frame[3] == 0x08);
+		command[3] = 0x00;
+		command[4] = 0x20;
+		CHECK(write(peer, command, sizeof(command)) ==
+		      (ssize_t)sizeof(command));
+		bgpd_avrcp_poll(&a);
+		CHECK(read(peer, frame, sizeof(frame)) ==
+		      (ssize_t)sizeof(command));
+		CHECK(frame[3] == 0x08);
+		/* A pass through command without its operation. */
+		CHECK(write(peer, command, 6) == 6);
+		bgpd_avrcp_poll(&a);
+		CHECK(read(peer, frame, sizeof(frame)) == 6);
+		CHECK(frame[3] == 0x08);
+		CHECK(next_event() == 0);
+	}
+
+	/* A button that is never released is released after two seconds. */
+	CHECK(button(0x4b) == 0x09);
+	CHECK(report() == 8);
+	CHECK(a.key_deadline != 0);
+	bgpd_avrcp_poll(&a);
+	CHECK(next_event() == 0);
+	a.key_deadline = 1;
+	bgpd_avrcp_poll(&a);
+	CHECK(report() == 0 && a.keys == 0 && a.key_deadline == 0);
+
+	/* Closing removes the input device, a held button with it. */
+	CHECK(button(0x44) == 0x09);
+	CHECK(report() == 1);
+	bgpd_avrcp_close(&a);
+	CHECK(next_event() == UHID_DESTROY);
+	CHECK(a.uhid == -1 && a.keys == 0);
+	close(peer);
+}
+
+/* Without an input device the buttons are not implemented. */
+static void test_no_input_device(void)
+{
+	const uint8_t interim[] = {0x0d, 0x40};
+
+	start();
+	a.uhid_path = "/nonexistent/uhid";
+	CHECK(bgpd_avrcp_connect(&a, headset) == 0);
+	bgpd_avrcp_poll(&a);
+	CHECK(a.state == BGPD_AVRCP_ACTIVE && a.uhid == -1);
+	expect(0x03, 0x31, 5);
+	CHECK(button(0x44) == 0x08);
+	/* The volume does not depend on it. */
+	respond(0x0f, 0x31, interim, sizeof(interim));
+	CHECK(a.supported && a.volume == 50);
+	bgpd_avrcp_close(&a);
+	close(peer);
+}
+
 int main(void)
 {
+	uhid = mkstemp(uhid_path);
+	if (uhid < 0)
+		return 1;
 	test_volume();
 	test_unsupported();
 	test_limits();
+	test_buttons();
+	test_no_input_device();
+	close(uhid);
+	unlink(uhid_path);
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;

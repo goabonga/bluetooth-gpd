@@ -158,6 +158,7 @@ static void test_hardware_volume(void)
 	bgpd_audio_init(&audio);
 	audio.avdtp.open_channel = open_channel;
 	audio.avrcp.open_channel = open_avrcp;
+	audio.avrcp.uhid_path = "/dev/null"; /* no real input device */
 	CHECK(bgpd_audio_connect(&audio, headset, "Headset") == 0);
 	bgpd_audio_poll(&audio);
 	serve_command(endpoints, sizeof(endpoints));

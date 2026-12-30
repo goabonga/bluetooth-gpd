@@ -7,8 +7,10 @@
  * Finds the RFCOMM channel of the headset (SDP), connects to it and answers
  * its AT commands to establish the service level connection: features,
  * indicators and the codec it supports (CVSD, or mSBC for wide band). The
- * volume keys of the headset are followed. The voice itself goes through a
- * SCO link (see sco.h).
+ * volume keys of the headset are followed, and so is the battery level it
+ * reports with the Apple accessory commands (AT+XAPL, AT+IPHONEACCEV) or as
+ * a hands-free indicator (AT+BIND, AT+BIEV). The voice itself goes through
+ * a SCO link (see sco.h).
  *
  * A state machine driven by bgpd_hfp_poll(); nothing blocks.
  */
@@ -42,6 +44,7 @@ struct bgpd_hfp {
 	uint8_t addr[BGPD_ADDR_SIZE];
 	char name[BGPD_NAME_SIZE];
 	uint64_t deadline;
+	uint64_t bind_deadline;	  /* end of the wait for AT+BIND?, or 0 */
 	char line[BGPD_HFP_LINE]; /* AT command being received */
 	size_t used;
 	unsigned int features; /* of the headset (AT+BRSF) */
@@ -49,6 +52,7 @@ struct bgpd_hfp {
 	bool codec_selected;   /* the codec of the voice link was agreed */
 	unsigned int speaker, microphone; /* gains 0 to 15, -1 unknown */
 	bool gain_changed;
+	int battery; /* of the headset, 0 to 100, or -1 when not reported */
 	char status[BGPD_NAME_SIZE];
 	bool changed;
 	/* Opens the RFCOMM channel; the Bluetooth one unless a test sets it. */
