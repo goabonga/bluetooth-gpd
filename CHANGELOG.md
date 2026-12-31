@@ -3,6 +3,17 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.5.0] - 2026-12-31
+
+### Added
+
+- **ui**: show a Bluetooth icon as the brand of the header (`3915a36`)
+- **ui**: show the keyboard shortcuts on F1 in a closable dialog (`4b20cb1`)
+- **config**: read the shortcuts and the theme from config.toml (`3503b51`)
+- **cli**: add --dump-config and --check-config (`97b5b02`)
+- **ui**: use the configured shortcuts and theme (`1486ce2`)
+- **ui**: show the application name and the version in the status bar (`03df0e3`)
+
 ## [0.4.0] - 2026-12-30
 
 ### Added
