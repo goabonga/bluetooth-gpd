@@ -122,6 +122,13 @@ device when it has an absolute volume (AVRCP), and the buttons of the device
 then update the volume shown; otherwise the daemon applies it before the
 encoding, as a gain from -50 dB at 1 % to silence at 0.
 
+The playback buttons of a connected headset or speaker (play, pause, stop,
+next and previous track, rewind, fast forward, volume up, volume down and
+mute: the AVRCP pass through commands) are accepted and passed to the
+programs that follow the [control protocol](#control-protocol), such as a
+player: the daemon does nothing else with them. A button held down counts
+once, and again after two seconds without its release.
+
 The daemon sends the audio ahead of real time, to absorb its own polling
 delay: this playback lead is 60 ms, and it adds to the delay of the device
 itself. `bluetooth-daemon --lead MS` sets it, from 10 to 200 ms: a short
@@ -249,7 +256,12 @@ little-endian bytes and the type, and the flags the sum of 1 paired, 2 key
 saved, 4 connected, 8 RSSI known and 16 no automatic connection), one `audio` record per
 audio device in use (`ADDR14 connecting|ready|streaming volume name`, the
 volume being 0 to 100, or -1 when unknown), `lead` with the playback lead of the audio in
-milliseconds, and `end`. A snapshot replaces the previous one. The client sends one
+milliseconds, `button` with the playback button pressed last on an audio
+device (`ADDR14 name count`, the name being `play`, `pause`, `stop`, `next`,
+`previous`, `rewind`, `forward`, `volume_up`, `volume_down` or `mute`, and
+the count the number of presses since the daemon started, from 1 to
+999999999 and then from 1 again: a new count is a new press; the record is
+absent until a button is pressed), and `end`. A snapshot replaces the previous one. The client sends one
 command per line: `scan`, `power`, `adapter`, `visible`, `cancel`,
 `accept [input]`, `reject`, `pair`, `connect`, `disconnect`, `unpair` and `tone`
 followed by an address, `volume ADDR14 N` (N from 0 to 100), `lead N`
