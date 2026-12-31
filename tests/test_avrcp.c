@@ -154,6 +154,100 @@ static void test_unsupported(void)
 	close(peer);
 }
 
+/* Sends a pass through command and returns the type of the answer. */
+static uint8_t pass_through(uint8_t operand)
+{
+	const uint8_t command[] = {0x50, 0x11, 0x0e,	0x00,
+				   0x48, 0x7c, operand, 0x00};
+	struct pollfd p = {.fd = peer, .events = POLLIN};
+
+	CHECK(write(peer, command, sizeof(command)) ==
+	      (ssize_t)sizeof(command));
+	bgpd_avrcp_poll(&a);
+	if (poll(&p, 1, 1000) != 1) {
+		CHECK(!"answer expected");
+		return 0xff;
+	}
+	frame_size = read(peer, frame, sizeof(frame));
+	CHECK(frame_size == (ssize_t)sizeof(command));
+	/* The same transaction, as a response, the rest echoed. */
+	CHECK(frame[0] == 0x52 && frame[1] == 0x11 && frame[2] == 0x0e);
+	CHECK(memcmp(frame + 4, command + 4, sizeof(command) - 4) == 0);
+	return frame[3];
+}
+
+static void test_buttons(void)
+{
+	static const struct {
+		uint8_t operation;
+		enum bgpd_button button;
+	} all[] = {
+	    {0x41, BGPD_BUTTON_VOLUME_UP}, {0x42, BGPD_BUTTON_VOLUME_DOWN},
+	    {0x43, BGPD_BUTTON_MUTE},	   {0x44, BGPD_BUTTON_PLAY},
+	    {0x45, BGPD_BUTTON_STOP},	   {0x46, BGPD_BUTTON_PAUSE},
+	    {0x48, BGPD_BUTTON_REWIND},	   {0x49, BGPD_BUTTON_FORWARD},
+	    {0x4b, BGPD_BUTTON_NEXT},	   {0x4c, BGPD_BUTTON_PREVIOUS},
+	};
+
+	start();
+	CHECK(bgpd_avrcp_connect(&a, headset) == 0);
+	bgpd_avrcp_poll(&a);
+	expect(0x03, 0x31, 5);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_NONE);
+
+	/* A press is accepted and kept; its release is accepted only. */
+	for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+		CHECK(pass_through(all[i].operation) == 0x09);
+		CHECK(pass_through(all[i].operation | 0x80U) == 0x09);
+		CHECK(bgpd_avrcp_take_button(&a) == all[i].button);
+		CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_NONE);
+	}
+
+	/* The presses are taken in the order they came. */
+	CHECK(pass_through(0x4b) == 0x09);
+	CHECK(pass_through(0xcb) == 0x09);
+	CHECK(pass_through(0x46) == 0x09);
+	CHECK(pass_through(0xc6) == 0x09);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_NEXT);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_PAUSE);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_NONE);
+
+	/* A button held down repeats its press: it counts once, until two
+	 * seconds went by without its release. */
+	CHECK(pass_through(0x44) == 0x09);
+	CHECK(pass_through(0x44) == 0x09);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_PLAY);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_NONE);
+	a.held_until = 0;
+	CHECK(pass_through(0x44) == 0x09);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_PLAY);
+	/* Another button is not the one held. */
+	CHECK(pass_through(0x4c) == 0x09);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_PREVIOUS);
+	CHECK(pass_through(0xcc) == 0x09);
+
+	/* The other operations (record, eject) are not implemented. */
+	CHECK(pass_through(0x47) == 0x08);
+	CHECK(pass_through(0x4a) == 0x08);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_NONE);
+
+	/* No more than a few presses are kept, the oldest ones. */
+	for (int i = 0; i < BGPD_AVRCP_BUTTONS + 2; i++) {
+		CHECK(pass_through(i % 2 ? 0x4b : 0x4c) == 0x09);
+		CHECK(pass_through(i % 2 ? 0xcb : 0xcc) == 0x09);
+	}
+	for (int i = 0; i < BGPD_AVRCP_BUTTONS; i++)
+		CHECK(bgpd_avrcp_take_button(&a) ==
+		      (i % 2 ? BGPD_BUTTON_NEXT : BGPD_BUTTON_PREVIOUS));
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_NONE);
+
+	/* Closing the channel forgets the presses not taken. */
+	CHECK(pass_through(0x44) == 0x09);
+	bgpd_avrcp_close(&a);
+	CHECK(bgpd_avrcp_take_button(&a) == BGPD_BUTTON_NONE);
+	close(peer);
+}
+
 static void test_limits(void)
 {
 	int fds[2];
@@ -182,6 +276,7 @@ int main(void)
 {
 	test_volume();
 	test_unsupported();
+	test_buttons();
 	test_limits();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
