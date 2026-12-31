@@ -47,6 +47,10 @@ struct bt_security_option {
 #define CTYPE_INTERIM 0x0fU
 #define SUBUNIT_PANEL 0x48U
 #define OPCODE_VENDOR 0x00U
+/* Pass through: the operation, with a bit set when the button is released. */
+#define OPCODE_PASS_THROUGH 0x7cU
+#define BUTTON_RELEASED 0x80U
+#define BUTTON_TIMEOUT_MS 2000U
 /* Bluetooth SIG company id, then the AVRCP PDU and its parameters. */
 #define PDU_REGISTER_NOTIFICATION 0x31U
 #define PDU_SET_ABSOLUTE_VOLUME 0x50U
@@ -63,6 +67,18 @@ static uint64_t now_ms(void)
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint64_t)ts.tv_sec * 1000U + (uint64_t)ts.tv_nsec / 1000000U;
 }
+
+/* The operations of the pass through command that are playback buttons. */
+static const struct {
+	uint8_t operation;
+	enum bgpd_button button;
+} buttons[] = {
+    {0x41, BGPD_BUTTON_VOLUME_UP}, {0x42, BGPD_BUTTON_VOLUME_DOWN},
+    {0x43, BGPD_BUTTON_MUTE},	   {0x44, BGPD_BUTTON_PLAY},
+    {0x45, BGPD_BUTTON_STOP},	   {0x46, BGPD_BUTTON_PAUSE},
+    {0x48, BGPD_BUTTON_REWIND},	   {0x49, BGPD_BUTTON_FORWARD},
+    {0x4b, BGPD_BUTTON_NEXT},	   {0x4c, BGPD_BUTTON_PREVIOUS},
+};
 
 static int open_l2cap(const uint8_t addr[BGPD_ADDR_SIZE])
 {
@@ -106,6 +122,8 @@ void bgpd_avrcp_close(struct bgpd_avrcp *a)
 		close(a->fd);
 	a->fd = -1;
 	a->state = BGPD_AVRCP_IDLE;
+	a->pressed_count = 0;
+	a->held = BGPD_BUTTON_NONE;
 	if (a->supported || a->volume >= 0)
 		a->changed = true;
 	a->supported = false;
@@ -225,7 +243,53 @@ static void on_response(struct bgpd_avrcp *a, uint8_t ctype, uint8_t pdu,
 	}
 }
 
-/* A command of the device: nothing is implemented, say so. */
+/*
+ * A playback button was pressed or released. Returns false when it is not
+ * one of ours.
+ */
+static bool on_button(struct bgpd_avrcp *a, uint8_t operand)
+{
+	uint8_t operation = (uint8_t)(operand & (uint8_t)~BUTTON_RELEASED);
+	enum bgpd_button button = BGPD_BUTTON_NONE;
+	uint64_t now = now_ms();
+
+	for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++)
+		if (buttons[i].operation == operation)
+			button = buttons[i].button;
+	if (button == BGPD_BUTTON_NONE)
+		return false;
+	if ((operand & BUTTON_RELEASED) != 0) {
+		if (a->held == button)
+			a->held = BGPD_BUTTON_NONE;
+		return true;
+	}
+	/* A device repeats the press of a button that is held down. */
+	if (a->held == button && now <= a->held_until)
+		return true;
+	a->held = button;
+	a->held_until = now + BUTTON_TIMEOUT_MS;
+	if (a->pressed_count < BGPD_AVRCP_BUTTONS)
+		a->pressed[a->pressed_count++] = button;
+	return true;
+}
+
+enum bgpd_button bgpd_avrcp_take_button(struct bgpd_avrcp *a)
+{
+	enum bgpd_button button;
+
+	if (a->pressed_count == 0)
+		return BGPD_BUTTON_NONE;
+	button = a->pressed[0];
+	a->pressed_count--;
+	memmove(a->pressed, a->pressed + 1,
+		a->pressed_count * sizeof(a->pressed[0]));
+	return button;
+}
+
+/*
+ * A command of the device: its playback buttons are accepted, the rest is
+ * not implemented.
+ */
 static void on_command(struct bgpd_avrcp *a, const uint8_t *packet, size_t size)
 {
 	uint8_t reply[64];
@@ -236,6 +300,12 @@ static void on_command(struct bgpd_avrcp *a, const uint8_t *packet, size_t size)
 	memcpy(reply, packet, size);
 	reply[0] = (uint8_t)(reply[0] | AVCTP_RESPONSE);
 	reply[HEADER_SIZE] = CTYPE_NOT_IMPLEMENTED;
+	if ((packet[HEADER_SIZE] & 0x0fU) == CTYPE_CONTROL &&
+	    packet[HEADER_SIZE + 1] == SUBUNIT_PANEL &&
+	    packet[HEADER_SIZE + 2] == OPCODE_PASS_THROUGH &&
+	    size > HEADER_SIZE + AVC_HEADER &&
+	    on_button(a, packet[HEADER_SIZE + AVC_HEADER]))
+		reply[HEADER_SIZE] = CTYPE_ACCEPTED;
 	n = write(a->fd, reply, size);
 	(void)n;
 }
