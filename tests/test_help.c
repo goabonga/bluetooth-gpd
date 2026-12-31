@@ -126,6 +126,32 @@ static void test_bound_shortcuts(void)
 	CHECK(strcmp(help.view.groups[3].entries[0].keys, "F1 / ?") == 0);
 }
 
+/* Every action that has a key is listed, with its key. */
+static void test_lists_the_actions(void)
+{
+	static const struct {
+		size_t group, entry;
+		const char *keys;
+	} listed[] = {
+	    {0, 1, "p"},      {0, 2, "c"},   {0, 3, "d"},   {0, 4, "r"},
+	    {0, 5, "x"},      {0, 6, "Tab"}, {1, 0, "s"},   {1, 1, "v"},
+	    {1, 2, "o"},      {1, 3, "a"},   {1, 4, "Esc"}, {2, 0, "t"},
+	    {2, 1, "+ / ="},  {2, 2, "-"},   {2, 3, "]"},   {2, 4, "["},
+	    {3, 0, "F1 / ?"}, {3, 2, "q"},
+	};
+	struct bgpd_help help;
+
+	bgpd_help_open(&help);
+	CHECK(help.view.group_count == 4);
+	CHECK(help.view.groups[0].count == 7);
+	CHECK(help.view.groups[2].count == 5);
+	for (size_t i = 0; i < sizeof(listed) / sizeof(listed[0]); i++)
+		CHECK(strcmp(help.view.groups[listed[i].group]
+				 .entries[listed[i].entry]
+				 .keys,
+			     listed[i].keys) == 0);
+}
+
 static void test_closed_dialog_ignores_events(void)
 {
 	struct bgpd_help help = {0};
@@ -152,6 +178,7 @@ int main(int argc, char **argv)
 	test_close_button();
 	test_other_clicks_and_wheel_keep_it_open();
 	test_bound_shortcuts();
+	test_lists_the_actions();
 	test_closed_dialog_ignores_events();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
