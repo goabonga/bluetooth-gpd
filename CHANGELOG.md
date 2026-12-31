@@ -3,6 +3,14 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.6.0] - 2026-12-31
+
+### Added
+
+- **ipc**: carry the button pressed last on an audio device (`dee3228`)
+- **avrcp**: accept the playback buttons of an audio device (`d7a52cf`)
+- **daemon**: publish the buttons pressed on the audio devices (`ccf35ac`)
+
 ## [0.5.0] - 2026-12-31
 
 ### Added
