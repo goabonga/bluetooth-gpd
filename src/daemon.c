@@ -401,6 +401,27 @@ static void publish_audio(struct bgpd_daemon *daemon)
 	}
 }
 
+/*
+ * Publishes one press of a playback button of the device, if it has any.
+ * The count goes up with each one, so that two presses of the same button
+ * are two different states.
+ */
+static bool publish_button(struct bgpd_daemon *daemon,
+			   struct bgpd_daemon_audio *a)
+{
+	struct bgpd_mgmt *m = daemon->mgmt;
+	enum bgpd_button button = bgpd_avrcp_take_button(&a->audio.avrcp);
+
+	if (button == BGPD_BUTTON_NONE)
+		return false;
+	m->button = button;
+	memcpy(m->button_addr, a->audio.avdtp.addr, BGPD_ADDR_SIZE);
+	m->button_presses = m->button_presses < BGPD_BUTTON_PRESSES_MAX
+				? m->button_presses + 1
+				: 1;
+	return true;
+}
+
 /* The device a client asked for; "any" is the one connected last. */
 static struct bgpd_daemon_audio *pick_audio(struct bgpd_daemon *daemon,
 					    const struct bgpd_stream_request *r)
@@ -438,6 +459,7 @@ void bgpd_daemon_poll(struct bgpd_daemon *daemon)
 {
 	struct bgpd_mgmt *m = daemon->mgmt;
 	uint64_t now = bgpd_now();
+	bool pressed = false;
 
 	bgpd_mgmt_poll(m);
 	bgpd_ipc_serve(&daemon->ipc, m, handle, daemon);
@@ -449,6 +471,9 @@ void bgpd_daemon_poll(struct bgpd_daemon *daemon)
 			continue;
 		bgpd_audio_poll(&a->audio);
 		bgpd_voice_poll(&a->voice);
+		/* One press for each snapshot: the clients get them all. */
+		if (!pressed)
+			pressed = publish_button(daemon, a);
 		if (a->audio.changed) {
 			a->audio.changed = false;
 			snprintf(m->status, sizeof(m->status), "%s",
