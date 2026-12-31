@@ -136,6 +136,73 @@ static void test_round_trip(void)
 	free(b);
 }
 
+/* The button pressed last on an audio device and the count of presses. */
+static void test_button(void)
+{
+	struct bgpd_mgmt *a = calloc(1, sizeof(*a));
+	struct bgpd_mgmt *b = calloc(1, sizeof(*b));
+	static const char *const bad[] = {
+	    "button\t55443322110001\tplay\t0\n",
+	    "button\t55443322110001\tplay\t1000000000\n",
+	    "button\t55443322110001\teject\t1\n",
+	    "button\t55443322110001\t\t1\n",
+	    "button\t5544\tplay\t1\n",
+	    "button\t55443322110001\tplay\n",
+	};
+	char text[256];
+
+	if (a == NULL || b == NULL) {
+		free(a);
+		free(b);
+		CHECK(!"memory");
+		return;
+	}
+	fill(a);
+	bgpd_mgmt_init(b, BGPD_NO_INDEX, NULL);
+
+	/* No record until a button was pressed. */
+	CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
+	CHECK(strstr(snapshot, "button") == NULL);
+	CHECK(bgpd_ipc_apply(b, snapshot) == 0);
+	CHECK(b->button == BGPD_BUTTON_NONE && b->button_presses == 0);
+
+	a->button = BGPD_BUTTON_NEXT;
+	memcpy(a->button_addr, remote, BGPD_ADDR_SIZE);
+	a->button_presses = 3;
+	CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
+	CHECK(strstr(snapshot, "\nbutton\t55443322110001\tnext\t3\nend\n") !=
+	      NULL);
+	CHECK(bgpd_ipc_apply(b, snapshot) == 0);
+	CHECK(b->button == BGPD_BUTTON_NEXT && b->button_presses == 3);
+	CHECK(memcmp(b->button_addr, remote, BGPD_ADDR_SIZE) == 0);
+
+	/* Every button has a name that is read back. */
+	for (int i = BGPD_BUTTON_NONE + 1; i < BGPD_BUTTON_COUNT; i++) {
+		a->button = (enum bgpd_button)i;
+		a->button_presses = BGPD_BUTTON_PRESSES_MAX;
+		CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
+		CHECK(bgpd_ipc_apply(b, snapshot) == 0);
+		CHECK(b->button == a->button);
+		CHECK(b->button_presses == BGPD_BUTTON_PRESSES_MAX);
+	}
+	CHECK(strstr(snapshot, "\tmute\t999999999\n") != NULL);
+
+	/* A snapshot without the record forgets the button. */
+	a->button_presses = 0;
+	CHECK(bgpd_ipc_snapshot(a, snapshot, sizeof(snapshot)) > 0);
+	CHECK(strstr(snapshot, "button") == NULL);
+	CHECK(bgpd_ipc_apply(b, snapshot) == 0);
+	CHECK(b->button == BGPD_BUTTON_NONE && b->button_presses == 0);
+
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		snprintf(text, sizeof(text),
+			 "state\t0\t1\t1\t0\t0\t0\t0\n%send\n", bad[i]);
+		CHECK(bgpd_ipc_apply(b, text) == -1);
+	}
+	free(a);
+	free(b);
+}
+
 static void test_malformed(void)
 {
 	struct bgpd_mgmt *m = calloc(1, sizeof(*m));
@@ -284,6 +351,7 @@ static void test_commands(void)
 int main(void)
 {
 	test_round_trip();
+	test_button();
 	test_malformed();
 	test_commands();
 	if (failures) {
