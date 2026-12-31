@@ -205,6 +205,14 @@ static void test_demo(const char *program)
 	start(program, args);
 	CHECK(seen("Audio headset"));
 	CHECK(seen("P C S A"));
+	/* the name opens the status bar and the version ends it */
+	CHECK(seen(" bluetooth-gpd "));
+	CHECK(seen(" ON "));
+	CHECK(seen(" hci0 "));
+	CHECK(seen(" 3 devices "));
+	CHECK(seen(" " BGPD_VERSION));
+	CHECK(strstr(screen, " bluetooth-gpd ") < strstr(screen, " ON "));
+	CHECK(strstr(screen, " 3 devices ") < strstr(screen, " " BGPD_VERSION));
 	type("s");
 	CHECK(seen("active"));
 	type("v");
