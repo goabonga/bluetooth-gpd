@@ -68,6 +68,13 @@ and the buttons of the device update the volume shown.
 Otherwise the daemon applies it before the encoding, as a gain from \-50 dB at
 1 % to silence at 0.
 .IP \(bu 2
+The playback buttons of the device (play, pause, stop, next and previous
+track, rewind, fast forward, volume up, volume down and mute) are accepted
+and passed to the programs that follow the control protocol, such as a
+player; the daemon does nothing else with them.
+A button held down counts once, and again after two seconds without its
+release.
+.IP \(bu 2
 The audio is sent ahead of real time, to absorb the polling delay of the
 daemon.
 This playback lead adds to the delay of the device itself; it is the same for
@@ -189,8 +196,26 @@ one
 .B device
 per device (address, flags, signal strength, name), one
 .B audio
-record per audio device in use (address, state, volume, name) and
+record per audio device in use (address, state, volume, name),
+.B button
+with the playback button pressed last on an audio device (address, name,
+count) and
 .BR end .
+The name of a button is
+.BR play ,
+.BR pause ,
+.BR stop ,
+.BR next ,
+.BR previous ,
+.BR rewind ,
+.BR forward ,
+.BR volume_up ,
+.B volume_down
+or
+.BR mute ;
+the count is the number of presses since the daemon started, from 1 to
+999999999 and then from 1 again, so that a new count is a new press.
+The record is absent until a button is pressed.
 A snapshot replaces the previous one.
 The client sends one command per line:
 .BR scan ,
