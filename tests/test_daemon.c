@@ -258,6 +258,80 @@ static void test_audio_devices(struct bgpd_ipc_client *client,
 	rmdir(dir);
 }
 
+/* A press waiting in the control channel of an audio device. */
+static void press(struct bgpd_daemon_audio *a, enum bgpd_button button)
+{
+	a->audio.avrcp.pressed[a->audio.avrcp.pressed_count++] = button;
+}
+
+/* The buttons of the audio devices reach the interfaces, one press at a
+ * time. */
+static void test_buttons(struct bgpd_ipc_client *client,
+			 struct bgpd_daemon *daemon, struct bgpd_mgmt *mirror,
+			 struct bgpd_mgmt *m)
+{
+	static const enum bgpd_button expected[] = {
+	    BGPD_BUTTON_PLAY, BGPD_BUTTON_PLAY, BGPD_BUTTON_NEXT};
+	struct bgpd_device *device[2];
+	unsigned int seen = 0;
+
+	for (size_t i = 0; i < 2; i++) {
+		CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0,
+				 fake_pairs[i]) == 0);
+		device[i] = add(m, (uint8_t)(40 + i), BGPD_ADDR_BREDR, true);
+		CHECK(device[i] != NULL);
+		if (device[i] == NULL)
+			return;
+	}
+	fake_next = 0;
+	command(client, daemon, mirror, BGPD_IPC_CONNECT, device[0]->addr);
+	command(client, daemon, mirror, BGPD_IPC_CONNECT, device[1]->addr);
+	CHECK(mirror->audio_count == 2);
+	/* Nothing was pressed yet. */
+	CHECK(mirror->button == BGPD_BUTTON_NONE);
+	CHECK(mirror->button_presses == 0);
+
+	/* Twice the same button on a device and another one on the other:
+	 * three states, in turn, each with its device. */
+	press(&daemon->audios[0], BGPD_BUTTON_PLAY);
+	press(&daemon->audios[0], BGPD_BUTTON_PLAY);
+	press(&daemon->audios[1], BGPD_BUTTON_NEXT);
+	for (int i = 0; i < 20 && seen < 3; i++) {
+		bgpd_daemon_poll(daemon);
+		usleep(2000);
+		bgpd_ipc_poll(client, mirror);
+		if (mirror->button_presses == seen)
+			continue;
+		seen++;
+		CHECK(mirror->button_presses == seen);
+		CHECK(mirror->button == expected[seen - 1]);
+		CHECK(memcmp(mirror->button_addr,
+			     device[seen == 3 ? 1 : 0]->addr,
+			     BGPD_ADDR_SIZE) == 0);
+	}
+	CHECK(seen == 3);
+	CHECK(m->button_presses == 3);
+
+	/* The count starts again at 1 after its largest value. */
+	m->button_presses = BGPD_BUTTON_PRESSES_MAX;
+	press(&daemon->audios[1], BGPD_BUTTON_MUTE);
+	for (int i = 0; i < 5; i++) {
+		bgpd_daemon_poll(daemon);
+		usleep(2000);
+		bgpd_ipc_poll(client, mirror);
+	}
+	CHECK(mirror->button == BGPD_BUTTON_MUTE);
+	CHECK(mirror->button_presses == 1);
+
+	/* The last press stays known once the device left. */
+	command(client, daemon, mirror, BGPD_IPC_DISCONNECT, device[0]->addr);
+	command(client, daemon, mirror, BGPD_IPC_DISCONNECT, device[1]->addr);
+	CHECK(mirror->audio_count == 0);
+	CHECK(mirror->button == BGPD_BUTTON_MUTE);
+	for (size_t i = 0; i < 2; i++)
+		close(fake_pairs[i][1]);
+}
+
 static void test_interface(void)
 {
 	struct bgpd_mgmt *m = calloc(1, sizeof(*m));
@@ -312,6 +386,7 @@ static void test_interface(void)
 	CHECK(m->prepare_action == BGPD_OP_DISCOVERABLE);
 
 	test_audio_devices(client, daemon, mirror, m);
+	test_buttons(client, daemon, mirror, m);
 
 	/* A device that is not paired is not connected. */
 	addr[0] = 2;
