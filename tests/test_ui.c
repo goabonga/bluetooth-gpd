@@ -205,6 +205,11 @@ static void test_demo(const char *program)
 	start(program, args);
 	CHECK(seen("Audio headset"));
 	CHECK(seen("P C S A"));
+	/* --ascii: the brand is a tag, before the tabs */
+	CHECK(seen("[bt]"));
+	CHECK(seen("All"));
+	CHECK(seen("Paired"));
+	CHECK(strstr(screen, "[bt]") < strstr(screen, "All"));
 	/* the name opens the status bar and the version ends it */
 	CHECK(seen(" bluetooth-gpd "));
 	CHECK(seen(" ON "));
