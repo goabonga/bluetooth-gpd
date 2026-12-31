@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Chris <goabonga@pm.me> */
 
 #include "ui.h"
+#include "bgpd.h"
 
 #include <ctui/statusbar.h>
 #include <ctui/tabbar.h>
@@ -185,9 +186,11 @@ static void draw_bars(struct bgpd_ui *ui)
 	int x;
 	const char *state;
 	ctui_tone tone = state_tone(m, &state);
-	ctui_segment left[] = {{state, tone, true},
+	ctui_segment left[] = {{" bluetooth-gpd ", CTUI_TONE_DARK, true},
+			       {state, tone, true},
 			       {adapter, CTUI_TONE_BAR, false}};
-	ctui_segment right[] = {{count, CTUI_TONE_DARK, false}};
+	ctui_segment right[] = {{count, CTUI_TONE_BAR, false},
+				{" " BGPD_VERSION " ", CTUI_TONE_DARK, false}};
 
 	snprintf(adapter, sizeof(adapter), " hci%u ", m->index);
 	snprintf(count, sizeof(count), " %zu devices ", ui->visible);
@@ -200,7 +203,7 @@ static void draw_bars(struct bgpd_ui *ui)
 	if (!ui->paired_only)
 		ctui_put(0, x, COLS - x, ctui_theme_glyphs()->hard_right,
 			 ctui_attr_divider(CTUI_TONE_OK, CTUI_TONE_IDLE));
-	ctui_statusbar_draw(LINES - 1, left, 2, right, 1);
+	ctui_statusbar_draw(LINES - 1, left, 3, right, 2);
 }
 
 /* Creates the dialog of a prompt that has just appeared. */
