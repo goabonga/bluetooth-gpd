@@ -92,6 +92,29 @@ struct bgpd_audio_info {
 	int volume; /* 0 to 100, or -1 when unknown */
 };
 
+/*
+ * A playback button of an audio device: what its remote control sends (the
+ * pass through commands of AVRCP), published to the interfaces so that a
+ * player can follow the buttons.
+ */
+enum bgpd_button {
+	BGPD_BUTTON_NONE,
+	BGPD_BUTTON_PLAY,
+	BGPD_BUTTON_PAUSE,
+	BGPD_BUTTON_STOP,
+	BGPD_BUTTON_NEXT,
+	BGPD_BUTTON_PREVIOUS,
+	BGPD_BUTTON_REWIND,
+	BGPD_BUTTON_FORWARD,
+	BGPD_BUTTON_VOLUME_UP,
+	BGPD_BUTTON_VOLUME_DOWN,
+	BGPD_BUTTON_MUTE,
+	BGPD_BUTTON_COUNT
+};
+
+/* The presses are counted up to this, then from 1 again. */
+#define BGPD_BUTTON_PRESSES_MAX 999999999U
+
 struct bgpd_mgmt {
 	int fd;
 	uint16_t index, requested_index;
@@ -119,6 +142,10 @@ struct bgpd_mgmt {
 	struct bgpd_audio_info audio[BGPD_MAX_AUDIO];
 	size_t audio_count;
 	unsigned int lead_ms; /* playback lead of the daemon, 0 when unknown */
+	/* The button pressed last on an audio device, when there was one. */
+	enum bgpd_button button;
+	uint8_t button_addr[BGPD_ADDR_SIZE]; /* the device it was pressed on */
+	unsigned int button_presses; /* presses so far: 0 when there was none */
 	struct bgpd_store store;
 };
 

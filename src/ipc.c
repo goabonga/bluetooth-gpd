@@ -41,6 +41,20 @@ static const struct {
     {"autoconnect", BGPD_IPC_AUTOCONNECT, true, false, true},
 };
 
+/* The names of the buttons in the snapshot, indexed by enum bgpd_button. */
+static const char *const buttons[BGPD_BUTTON_COUNT] = {
+    [BGPD_BUTTON_PLAY] = "play",
+    [BGPD_BUTTON_PAUSE] = "pause",
+    [BGPD_BUTTON_STOP] = "stop",
+    [BGPD_BUTTON_NEXT] = "next",
+    [BGPD_BUTTON_PREVIOUS] = "previous",
+    [BGPD_BUTTON_REWIND] = "rewind",
+    [BGPD_BUTTON_FORWARD] = "forward",
+    [BGPD_BUTTON_VOLUME_UP] = "volume_up",
+    [BGPD_BUTTON_VOLUME_DOWN] = "volume_down",
+    [BGPD_BUTTON_MUTE] = "mute",
+};
+
 /* ---- writing ---- */
 
 struct out {
@@ -146,6 +160,14 @@ size_t bgpd_ipc_snapshot(const struct bgpd_mgmt *m, char *out, size_t size)
 	}
 	if (m->lead_ms != 0)
 		put(&o, "lead\t%u\n", m->lead_ms);
+	if (m->button_presses != 0 && m->button > BGPD_BUTTON_NONE &&
+	    m->button < BGPD_BUTTON_COUNT) {
+		char address[HEX_LENGTH + 1];
+
+		hex(m->button_addr, address);
+		put(&o, "button\t%s\t%s\t%u\n", address, buttons[m->button],
+		    m->button_presses);
+	}
 	put(&o, "end\n");
 	return o.full ? 0 : o.used;
 }
@@ -190,6 +212,8 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 		m->devices.count = 0;
 		m->audio_count = 0;
 		m->lead_ms = 0;
+		m->button = BGPD_BUTTON_NONE;
+		m->button_presses = 0;
 	}
 	while (*snapshot != '\0' && !ended) {
 		const char *eol = strchr(snapshot, '\n');
@@ -304,6 +328,22 @@ static int read_snapshot(struct bgpd_mgmt *m, const char *snapshot, bool apply)
 				return -1;
 			if (apply)
 				m->lead_ms = (unsigned int)v[0];
+		} else if (strcmp(f[0], "button") == 0 && n == 4) {
+			uint8_t addr[BGPD_ADDR_SIZE];
+			size_t button = BGPD_BUTTON_NONE + 1;
+
+			while (button < BGPD_BUTTON_COUNT &&
+			       strcmp(f[2], buttons[button]) != 0)
+				button++;
+			if (!unhex(f[1], addr) || button == BGPD_BUTTON_COUNT ||
+			    !number(f[3], 1, (long)BGPD_BUTTON_PRESSES_MAX,
+				    &v[0]))
+				return -1;
+			if (apply) {
+				m->button = (enum bgpd_button)button;
+				memcpy(m->button_addr, addr, BGPD_ADDR_SIZE);
+				m->button_presses = (unsigned int)v[0];
+			}
 		} else if (strcmp(f[0], "end") == 0 && n == 1) {
 			ended = true;
 		} else {
