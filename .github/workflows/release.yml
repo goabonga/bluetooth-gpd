@@ -9,8 +9,9 @@
 # access token, never with github-actions[bot].
 #
 # The gate job holds the release back while the commits of main are not
-# signed or while main moved since ci started (see resign-main.yml, which
-# re-signs the commits and starts a new chain).
+# signed, while main moved since ci started (see resign-main.yml, which
+# re-signs the commits and starts a new chain), or when ci skipped its
+# checks: a run whose jobs were skipped still concludes with a success.
 
 name: release
 
@@ -36,49 +37,59 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'workflow_run'
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read # the jobs of the ci run
+      contents: read
     outputs:
-      signed: ${{ steps.check.outputs.signed }}
+      ready: ${{ steps.check.outputs.ready }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check that the commits since the last release are signed
+      - name: Check that ci ran its checks and that the commits are signed
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_RUN: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
           last=$(git describe --tags --abbrev=0 --match 'v*' "$HEAD_SHA" 2>/dev/null || true)
-          signed=true
+          ready=true
           : > gate.txt
+          missing=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success") | "\(.name) \(.conclusion)"')
+          if [ -n "$missing" ]; then
+            ready=false
+            { echo "ci did not run every check:"; echo "$missing"; } >> gate.txt
+          fi
           tip=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)
           if [ "$tip" != "$HEAD_SHA" ]; then
-            signed=false
+            ready=false
             echo "main moved to ${tip:0:7} since ci started: a newer pipeline releases" >> gate.txt
           fi
           for sha in $(git rev-list "${last:+${last}..}${HEAD_SHA}"); do
             reason=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}" --jq .commit.verification.reason)
             echo "${sha:0:7} ${reason} $(git log -1 --format=%s "$sha")" >> gate.txt
-            if [ "$reason" = "unsigned" ]; then signed=false; fi
+            if [ "$reason" = "unsigned" ]; then ready=false; fi
           done
-          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
       - name: Summary
         if: always()
         env:
           JOB_STATUS: ${{ job.status }}
-          SIGNED: ${{ steps.check.outputs.signed }}
+          READY: ${{ steps.check.outputs.ready }}
         run: |
-          NOTE="Every commit since the last release is signed."
-          if [ "$SIGNED" = "false" ]; then NOTE="Unsigned commits or main moved: the release waits for the next pipeline."; fi
+          NOTE="ci ran every check and every commit since the last release is signed."
+          if [ "$READY" = "false" ]; then NOTE="Checks skipped, unsigned commits or main moved: the release waits for the next pipeline."; fi
           scripts/summary.sh "release gate" "$JOB_STATUS" --note "$NOTE" --file gate.txt
 
   release:
     name: release
     needs: [gate]
-    if: needs.gate.outputs.signed == 'true'
+    if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
