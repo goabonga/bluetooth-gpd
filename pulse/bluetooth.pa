@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Chris <goabonga@pm.me>
+#
+# PulseAudio devices on the ALSA PCMs of bluetooth-daemon: the sink
+# bluetooth_out plays on the headset or speaker in use, the source
+# bluetooth_in records the microphone of the headset. Copy this file into
+# /etc/pulse/default.pa.d/ and restart PulseAudio.
+#
+# PulseAudio opens both PCMs when it loads the modules, so the audio device
+# must be connected when PulseAudio starts: a module whose PCM cannot be
+# opened is not loaded (.nofail). Opening bluetooth_in starts the voice link
+# of the headset, which PulseAudio waits for; remove the second line to do
+# without the microphone.
+.nofail
+load-module module-alsa-sink device=bluetooth_out sink_name=bluetooth_out
+load-module module-alsa-source device=bluetooth_in source_name=bluetooth_in channels=1 mmap=no

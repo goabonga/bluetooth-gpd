@@ -50,6 +50,8 @@ ALSA_CFLAGS := $(shell $(PKG_CONFIG) --cflags alsa)
 ALSA_LIBS   := $(shell $(PKG_CONFIG) --libs alsa)
 PLUGIN      := libasound_module_pcm_bluetooth.so
 ALSA_PLUGIN_DIR ?= $(PREFIX)/lib/alsa-lib
+# Configuration for sound servers, installed for the user to copy.
+DATADIR ?= $(PREFIX)/share/bluetooth-gpd
 SANITIZE ?= address,undefined
 SOURCES := $(wildcard src/*.c src/*.cpp alsa/*.c include/*.h tests/*.c)
 HEADERS := $(wildcard include/*.h)
@@ -140,6 +142,8 @@ install: all ## Install under PREFIX, honouring DESTDIR.
 	install -Dm755 $(BUILD)/bluetooth-daemon $(DESTDIR)$(PREFIX)/bin/bluetooth-daemon
 	install -Dm755 $(BUILD)/$(PLUGIN) $(DESTDIR)$(ALSA_PLUGIN_DIR)/$(PLUGIN)
 	install -Dm644 alsa/99-bluetooth.conf $(DESTDIR)$(SYSCONFDIR)/alsa/conf.d/99-bluetooth.conf
+	install -Dm644 pipewire/50-bluetooth.conf $(DESTDIR)$(DATADIR)/pipewire/50-bluetooth.conf
+	install -Dm644 pulse/bluetooth.pa $(DESTDIR)$(DATADIR)/pulse/bluetooth.pa
 	sed 's|@BINDIR@|$(PREFIX)/bin|' systemd/bluetooth-daemon.service.in > $(BUILD)/bluetooth-daemon.service
 	install -Dm644 $(BUILD)/bluetooth-daemon.service $(DESTDIR)$(PREFIX)/lib/systemd/system/bluetooth-daemon.service
 	install -Dm644 udev/71-bluetooth-uhid.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/71-bluetooth-uhid.rules
@@ -162,6 +166,9 @@ uninstall: ## Remove the files installed under PREFIX.
 	rm -f $(DESTDIR)$(PREFIX)/bin/bluetooth $(DESTDIR)$(PREFIX)/bin/bluetooth-daemon
 	rm -f $(DESTDIR)$(ALSA_PLUGIN_DIR)/$(PLUGIN)
 	rm -f $(DESTDIR)$(SYSCONFDIR)/alsa/conf.d/99-bluetooth.conf
+	rm -f $(DESTDIR)$(DATADIR)/pipewire/50-bluetooth.conf
+	rm -f $(DESTDIR)$(DATADIR)/pulse/bluetooth.pa
+	-rmdir $(DESTDIR)$(DATADIR)/pipewire $(DESTDIR)$(DATADIR)/pulse $(DESTDIR)$(DATADIR) 2>/dev/null
 	rm -f $(DESTDIR)$(PREFIX)/lib/systemd/system/bluetooth-daemon.service
 	rm -f $(DESTDIR)$(PREFIX)/lib/udev/rules.d/71-bluetooth-uhid.rules
 	rm -f $(DESTDIR)$(PREFIX)/lib/sysusers.d/bluetooth-daemon.conf
